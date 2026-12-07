@@ -1078,8 +1078,36 @@ button { font-family: inherit; }
 }
 .calendar-month__dots { display: flex; gap: 3px; flex-wrap: wrap; }
 .calendar-month__dots .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+/* نوار بازه زمانی کار (از تاریخ شروع تا مهلت پایان) - شبیه یک خط ممتد روی روزهای درون بازه */
+.calendar-month__ranges {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -6px;
+}
+.calendar-range-bar {
+  display: block;
+  height: 5px;
+  background: #a5adfd; /* بنفش روشن: در حال انجام */
+}
+.calendar-range-bar.is-row-start { border-radius: 0 3px 3px 0; margin-inline-end: 2px; }
+.calendar-range-bar.is-row-end { border-radius: 3px 0 0 3px; margin-inline-start: 2px; }
+.calendar-range-bar.is-deadline { background: var(--warning); height: 7px; } /* نارنجی پررنگ و متمایز: روز مهلت پایانی */
+.calendar-range-more { font-size: 9px; color: var(--gray-500); text-align: center; line-height: 1.4; }
+
+.legend-range-sample {
+  display: inline-block;
+  width: 16px;
+  height: 6px;
+  border-radius: 3px;
+  background: #a5adfd;
+}
+.legend-range-sample--deadline { background: var(--warning); }
+
 @media (max-width: 640px) {
   .calendar-month__day { min-height: 54px; padding: 4px; }
+  .calendar-month__ranges { margin: 0 -4px; }
 }
 
 .calendar-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }

@@ -1670,15 +1670,24 @@
     return items;
   }
   function buildTaskDueItems() {
-    return tasksCache.filter((t) => t.dueDateISO).map((t) => ({
-      id: `taskdue-${t.id}`,
-      title: `\u0645\u0647\u0644\u062A \u06A9\u0627\u0631: ${t.title}`,
-      type: "taskDue",
-      dateISO: t.dueDateISO,
-      time: "",
-      isVirtual: true,
-      taskId: t.id
-    }));
+    return tasksCache.filter((t) => t.dueDateISO).map((t) => {
+      const hasRange = t.startDateISO && compareIsoDates(t.startDateISO, t.dueDateISO) < 0;
+      return {
+        id: `taskdue-${t.id}`,
+        title: hasRange ? `\u0645\u0647\u0644\u062A \u06A9\u0627\u0631: ${t.title} (\u0627\u0632 ${isoToJalaliDisplay(t.startDateISO)})` : `\u0645\u0647\u0644\u062A \u06A9\u0627\u0631: ${t.title}`,
+        type: "taskDue",
+        dateISO: t.dueDateISO,
+        time: "",
+        isVirtual: true,
+        taskId: t.id
+      };
+    });
+  }
+  function buildTaskRanges() {
+    return tasksCache.filter((t) => t.startDateISO && t.dueDateISO && t.status !== "\u0644\u063A\u0648\u0634\u062F\u0647" && compareIsoDates(t.startDateISO, t.dueDateISO) < 0).map((t) => ({ taskId: t.id, title: t.title, startISO: t.startDateISO, endISO: t.dueDateISO }));
+  }
+  function isDateInRange(iso, range) {
+    return compareIsoDates(iso, range.startISO) >= 0 && compareIsoDates(iso, range.endISO) <= 0;
   }
   function buildAllItems() {
     const userEvents = eventsCache.map((e) => ({ ...e, isVirtual: false }));
@@ -1768,6 +1777,8 @@
     const firstDayDate = new Date(firstDayGregorian.gy, firstDayGregorian.gm - 1, firstDayGregorian.gd);
     const startOffset = jsWeekdayToSaturdayFirstOffset(firstDayDate.getDay());
     container2.querySelector("#calendarNavLabel").textContent = `${monthNames[viewMonth - 1]} ${toPersianDigits(viewYear)}`;
+    const ranges = buildTaskRanges();
+    const rangedTaskIds = new Set(ranges.map((r) => r.taskId));
     let cells = weekdayShort.map((w) => `<div class="calendar-month__weekday">${w}</div>`).join("");
     for (let i = 0; i < startOffset; i += 1) cells += '<div class="calendar-month__day calendar-month__day--empty"></div>';
     for (let d = 1; d <= len; d += 1) {
@@ -1775,11 +1786,29 @@
       const isToday = iso === todayISO();
       const isSelected = iso === state2.selectedISO;
       const dayItems = map.get(iso) || [];
-      const typesPresent = [...new Set(dayItems.map((i) => i.type))].slice(0, 4);
+      const dotItems = dayItems.filter((it) => !(it.type === "taskDue" && rangedTaskIds.has(it.taskId)));
+      const typesPresent = [...new Set(dotItems.map((i) => i.type))].slice(0, 4);
+      const colIndex = (startOffset + d - 1) % 7;
+      const isRowStartCol = colIndex === 0;
+      const isRowEndCol = colIndex === 6;
+      const activeRanges = ranges.filter((r) => isDateInRange(iso, r));
+      const visibleRanges = activeRanges.slice(0, 2);
+      const overflowCount = activeRanges.length - visibleRanges.length;
+      const rangeBarsHtml = visibleRanges.map((r) => {
+        const isTrueStart = iso === r.startISO;
+        const isTrueEnd = iso === r.endISO;
+        const classes = ["calendar-range-bar"];
+        if (isRowStartCol || isTrueStart) classes.push("is-row-start");
+        if (isRowEndCol || isTrueEnd) classes.push("is-row-end");
+        if (isTrueEnd) classes.push("is-deadline");
+        const titleAttr = isTrueEnd ? `\u0645\u0647\u0644\u062A \u067E\u0627\u06CC\u0627\u0646: ${r.title}` : `\u062F\u0631 \u062D\u0627\u0644 \u0627\u0646\u062C\u0627\u0645: ${r.title}`;
+        return `<span class="${classes.join(" ")}" title="${escapeHtml2(titleAttr)}"></span>`;
+      }).join("") + (overflowCount > 0 ? `<span class="calendar-range-more">+${toPersianDigits(overflowCount)}</span>` : "");
       cells += `
       <div class="calendar-month__day ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""}" data-iso="${iso}">
         <span class="calendar-month__daynum">${toPersianDigits(d)}</span>
         <div class="calendar-month__dots">${typesPresent.map((t) => `<span class="dot ${TYPE_DOT_CLASS[t]}"></span>`).join("")}</div>
+        ${rangeBarsHtml ? `<div class="calendar-month__ranges">${rangeBarsHtml}</div>` : ""}
       </div>`;
     }
     grid.innerHTML = `<div class="calendar-month">${cells}</div>`;
@@ -2007,7 +2036,9 @@
       <span><span class="dot calendar-type-occasion"></span> \u0645\u0646\u0627\u0633\u0628\u062A \u0634\u062E\u0635\u06CC</span>
       <span><span class="dot calendar-type-meeting"></span> \u062C\u0644\u0633\u0647/\u0642\u0631\u0627\u0631</span>
       <span><span class="dot calendar-type-birthday"></span> \u062A\u0648\u0644\u062F \u0645\u062E\u0627\u0637\u0628</span>
-      <span><span class="dot calendar-type-taskDue"></span> \u0645\u0647\u0644\u062A \u06A9\u0627\u0631</span>
+      <span><span class="dot calendar-type-taskDue"></span> \u0645\u0647\u0644\u062A \u06A9\u0627\u0631 (\u0628\u062F\u0648\u0646 \u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639)</span>
+      <span><span class="legend-range-sample"></span> \u0628\u0627\u0632\u0647 \u0627\u0646\u062C\u0627\u0645 \u06A9\u0627\u0631 (\u0634\u0631\u0648\u0639 \u062A\u0627 \u0645\u0647\u0644\u062A)</span>
+      <span><span class="legend-range-sample legend-range-sample--deadline"></span> \u0631\u0648\u0632 \u0645\u0647\u0644\u062A \u067E\u0627\u06CC\u0627\u0646\u06CC</span>
     </div>
   `;
   }
