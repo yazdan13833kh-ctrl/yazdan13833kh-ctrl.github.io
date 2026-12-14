@@ -8,9 +8,11 @@
 
 ## قراردادهای فعلی
 - مسیر API: `/api/v1`; سلامت سرویس: `/health`.
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`؛ `GET /api/v1/me`.
 - Login فعلاً `organization_code`, `login`, `password` می‌گیرد. شکل نهایی انتخاب/ورود کد سازمان در UX موبایل پیش از اتصال اپ بازبینی می‌شود.
 - Owner/Admin مدیریت کاربران و ساختار سازمانی را انجام می‌دهند. کاربر غیرمدیر فقط تیم/کانال تخصیص‌یافته را می‌بیند. Admin نمی‌تواند Owner یا Admin جدید بسازد؛ فقط Owner می‌تواند Admin بسازد.
 - Access token فقط هویت/tenant را حمل می‌کند؛ نقش از DB خوانده می‌شود تا تغییر نقش فوراً اثر کند.
+- Access JWT کوتاه‌عمر (پیش‌فرض ۱۵ دقیقه) و Refresh Token تصادفیِ opaque با Hash سمت DB، انقضای ۳۰ روزه و rotation پیاده‌سازی شده است. استفاده مجدد از Refresh منقضی/باطل‌شده باعث ابطال خانواده توکن می‌شود؛ Logout، Refresh همان نشست را باطل می‌کند. Access JWT صادرشده تا پایان عمر کوتاهش معتبر می‌ماند؛ ابطال بلادرنگ Access Token هنوز در این گام وجود ندارد.
 
 ## اجرای محلی و تست
 1. در `backend/` یک محیط مجازی بسازید و `pip install -r requirements.txt` اجرا کنید.
@@ -21,8 +23,8 @@
 
 ## موارد باز پیش از تکمیل فاز ۱
 - Migration اولیه Alembic افزوده و مسیر Bootstrap از `create_all` جدا شده است؛ آزمون Upgrade/Downgrade و تولید Migration اختصاصی PostgreSQL/PostGIS هنوز باید در CI/محیط PostgreSQL انجام شود. `create_all` فقط برای آزمون‌های SQLite استفاده شده است.
-- افزودن Refresh rotation / logout و ابطال session؛ فعلاً فقط access token کوتاه‌عمر پیاده‌سازی شده.
-- Rate limiting ورود، سیاست قفل حساب، تغییر/بازیابی رمز، مدیریت وضعیت کاربر و Audit ورود ناموفق.
+- Rate limiting توزیع‌شده ورود، سیاست قفل حساب، تغییر/بازیابی رمز، مدیریت وضعیت کاربر و Audit ورود ناموفق.
+- ابطال فوری Access Token در Logout؛ در حال حاضر فقط Refresh نشست باطل می‌شود و Access JWT حداکثر تا پایان TTL کوتاهش قابل استفاده است.
 - آزمون‌های PostgreSQL و تست واقعی tenant-isolation در سطح دیتابیس، نه فقط SQLite.
 - اتصال اپ Flutter و فرم/سیاست انتخاب کد سازمان.
 

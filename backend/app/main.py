@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Generator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.pool import StaticPool
@@ -13,14 +14,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .models import (
-    AuditLog, Base, Channel, ChannelMembership, Organization, Role, Team,
+    AuditLog, Base, Channel, ChannelMembership, Organization, RefreshSession, Role, Team,
     TeamMembership, User, Zone,
 )
 from .schemas import (
-    AuditRead, ChannelCreate, ChannelRead, LoginRequest, TeamCreate, TeamRead,
-    TokenResponse, UserCreate, UserRead, ZoneCreate, ZoneRead,
+    AuditRead, ChannelCreate, ChannelRead, LoginRequest, LogoutRequest, RefreshRequest,
+    TeamCreate, TeamRead, TokenResponse, UserCreate, UserRead, ZoneCreate, ZoneRead,
 )
-from .security import create_access_token, decode_access_token, hash_password, verify_password
+from .security import (
+    create_access_token, decode_access_token, digest_refresh_token,
+    hash_password, new_refresh_token, verify_password,
+)
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -43,12 +47,13 @@ def _engine(url: str) -> Engine:
 
 def create_app(*, database_url: str | None = None, jwt_secret: str | None = None,
                jwt_issuer: str | None = None, access_token_minutes: int | None = None,
-               create_schema: bool = False) -> FastAPI:
+               refresh_token_days: int | None = None, create_schema: bool = False) -> FastAPI:
     secret = jwt_secret or os.getenv("JWT_SECRET")
     if not secret or len(secret.encode("utf-8")) < 32:
         raise RuntimeError("JWT_SECRET must be configured with at least 32 bytes")
     issuer = jwt_issuer or os.getenv("JWT_ISSUER", "team-rasad-api")
     token_minutes = access_token_minutes or int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
+    refresh_days = refresh_token_days or int(os.getenv("REFRESH_TOKEN_DAYS", "30"))
     db_url = database_url or os.getenv("DATABASE_URL", "sqlite:///./team_rasad.db")
     engine = _engine(db_url)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -61,6 +66,7 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     app.state.jwt_secret = secret
     app.state.jwt_issuer = issuer
     app.state.access_token_minutes = token_minutes
+    app.state.refresh_token_days = refresh_days
 
     def get_db(request: Request) -> Generator[Session, None, None]:
         db = request.app.state.session_factory()
@@ -114,6 +120,25 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     def health():
         return {"status": "ok"}
 
+    def issue_tokens(user: User, request: Request, db: Session, family_id: str | None = None) -> TokenResponse:
+        now = datetime.now(timezone.utc)
+        refresh_token = new_refresh_token()
+        db.add(RefreshSession(
+            tenant_id=user.tenant_id,
+            user_id=user.id,
+            family_id=family_id or str(uuid4()),
+            token_hash=digest_refresh_token(refresh_token),
+            expires_at=now + timedelta(days=request.app.state.refresh_token_days),
+        ))
+        access_token = create_access_token(
+            user_id=user.id, tenant_id=user.tenant_id,
+            secret=request.app.state.jwt_secret,
+            issuer=request.app.state.jwt_issuer,
+            minutes=request.app.state.access_token_minutes,
+        )
+        return TokenResponse(access_token=access_token, refresh_token=refresh_token,
+                             expires_in=request.app.state.access_token_minutes * 60)
+
     @app.post("/api/v1/auth/login", response_model=TokenResponse)
     def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
         org = db.scalar(select(Organization).where(Organization.code == payload.organization_code,
@@ -122,11 +147,57 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
             User.tenant_id == org.id, User.login == payload.login.strip().casefold()))
         if user is None or user.status != "active" or not verify_password(payload.password, user.password_hash):
             raise HTTPException(status_code=401, detail="نام سازمان، نام کاربری یا رمز عبور نادرست است")
-        token = create_access_token(user_id=user.id, tenant_id=user.tenant_id,
-                                    secret=request.app.state.jwt_secret,
-                                    issuer=request.app.state.jwt_issuer,
-                                    minutes=request.app.state.access_token_minutes)
-        return TokenResponse(access_token=token, expires_in=request.app.state.access_token_minutes * 60)
+        response = issue_tokens(user, request, db)
+        db.commit()
+        return response
+
+    @app.post("/api/v1/auth/refresh", response_model=TokenResponse)
+    def refresh(payload: RefreshRequest, request: Request, db: Session = Depends(get_db)):
+        token_hash = digest_refresh_token(payload.refresh_token)
+        session = db.scalar(select(RefreshSession).where(
+            RefreshSession.token_hash == token_hash).with_for_update())
+        if session is None:
+            raise HTTPException(status_code=401, detail="توکن Refresh معتبر نیست")
+        now = datetime.now(timezone.utc)
+        expiry = session.expires_at
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+        if session.revoked_at is not None:
+            db.query(RefreshSession).filter(
+                RefreshSession.family_id == session.family_id,
+                RefreshSession.revoked_at.is_(None),
+            ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
+            db.commit()
+            raise HTTPException(status_code=401, detail="استفاده مجدد از Refresh Token شناسایی شد؛ ورود دوباره لازم است")
+        if expiry <= now:
+            session.revoked_at = now
+            db.commit()
+            raise HTTPException(status_code=401, detail="توکن Refresh منقضی شده است")
+        user = db.scalar(select(User).join(Organization, Organization.id == User.tenant_id).where(
+            User.id == session.user_id, User.tenant_id == session.tenant_id,
+            User.status == "active", Organization.status == "active"))
+        if user is None:
+            session.revoked_at = now
+            db.commit()
+            raise HTTPException(status_code=401, detail="کاربر فعال نیست")
+        family_id = session.family_id
+        session.revoked_at = now
+        response = issue_tokens(user, request, db, family_id=family_id)
+        db.commit()
+        return response
+
+    @app.post("/api/v1/auth/logout", status_code=204)
+    def logout(payload: LogoutRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        session = db.scalar(select(RefreshSession).where(
+            RefreshSession.token_hash == digest_refresh_token(payload.refresh_token),
+            RefreshSession.user_id == user.id, RefreshSession.tenant_id == user.tenant_id,
+            RefreshSession.revoked_at.is_(None),
+        ))
+        if session is not None:
+            session.revoked_at = datetime.now(timezone.utc)
+            audit(db, user, "auth.logout", "refresh_session", session.id)
+            db.commit()
+        return Response(status_code=204)
 
     @app.get("/api/v1/me", response_model=UserRead)
     def me(user: User = Depends(current_user)):

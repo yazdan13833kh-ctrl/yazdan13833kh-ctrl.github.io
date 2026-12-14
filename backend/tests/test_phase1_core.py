@@ -122,3 +122,43 @@ def test_short_password_and_role_escalation_rejected(seeded):
             "password": "a-long-enough-password", "role": "owner"
         })
         assert owner_escalation.status_code == 422
+
+
+def test_refresh_rotates_and_reuse_revokes_token_family(seeded):
+    app, _, _, _ = seeded
+    with TestClient(app) as client:
+        initial = client.post("/api/v1/auth/login", json={
+            "organization_code": "alpha", "login": "admin", "password": "test-password-123"
+        }).json()
+        rotated = client.post("/api/v1/auth/refresh", json={
+            "refresh_token": initial["refresh_token"]
+        })
+        assert rotated.status_code == 200
+        current = rotated.json()
+        assert current["refresh_token"] != initial["refresh_token"]
+
+        replay = client.post("/api/v1/auth/refresh", json={
+            "refresh_token": initial["refresh_token"]
+        })
+        assert replay.status_code == 401
+        replay_family = client.post("/api/v1/auth/refresh", json={
+            "refresh_token": current["refresh_token"]
+        })
+        assert replay_family.status_code == 401
+
+
+def test_logout_revokes_only_the_presented_refresh_token(seeded):
+    app, _, _, _ = seeded
+    with TestClient(app) as client:
+        tokens = client.post("/api/v1/auth/login", json={
+            "organization_code": "alpha", "login": "admin", "password": "test-password-123"
+        }).json()
+        headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+        logged_out = client.post("/api/v1/auth/logout", headers=headers, json={
+            "refresh_token": tokens["refresh_token"]
+        })
+        assert logged_out.status_code == 204
+        denied = client.post("/api/v1/auth/refresh", json={
+            "refresh_token": tokens["refresh_token"]
+        })
+        assert denied.status_code == 401

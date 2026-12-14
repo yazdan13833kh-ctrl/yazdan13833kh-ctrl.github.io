@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 
 import jwt
 from pwdlib import PasswordHash
@@ -30,3 +32,11 @@ def create_access_token(*, user_id: int, tenant_id: int, secret: str, issuer: st
 
 def decode_access_token(token: str, *, secret: str, issuer: str) -> dict:
     return jwt.decode(token, secret, algorithms=[ALGORITHM], issuer=issuer)
+
+
+def new_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def digest_refresh_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
