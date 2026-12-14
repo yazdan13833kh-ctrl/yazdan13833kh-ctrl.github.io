@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.main import create_app
-from app.models import Base, Organization, Role, User
+from app.models import Base, Organization, Role, Team, TeamMembership, User
 from app.security import hash_password
 
 
@@ -162,3 +162,109 @@ def test_logout_revokes_only_the_presented_refresh_token(seeded):
             "refresh_token": tokens["refresh_token"]
         })
         assert denied.status_code == 401
+
+
+def test_admin_can_disable_user_and_disabled_user_cannot_log_in(seeded):
+    app, _, _, operator_id = seeded
+    with TestClient(app) as client:
+        headers = login(client, "alpha")
+        changed = client.patch(f"/api/v1/users/{operator_id}", headers=headers,
+                              json={"display_name": "Shift Operator", "status": "disabled"})
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["status"] == "disabled"
+        denied = client.post("/api/v1/auth/login", json={
+            "organization_code": "alpha", "login": "field", "password": "test-password-789"
+        })
+        assert denied.status_code == 401
+        log = client.get("/api/v1/audit-logs", headers=headers)
+        assert any(item["action"] == "user.update" for item in log.json())
+
+
+def test_team_lead_can_manage_only_assigned_team_members(seeded):
+    app, _, _, operator_id = seeded
+    with Session(app.state.engine) as db:
+        tenant_id = db.get(User, operator_id).tenant_id
+        target = User(tenant_id=tenant_id, login="new.field", display_name="New Field",
+                      password_hash=hash_password("test-password-999"), role=Role.OPERATOR.value)
+        other_team = Team(tenant_id=tenant_id, name="Other Team")
+        db.add_all([target, other_team])
+        db.flush()
+        team = Team(tenant_id=tenant_id, name="Alpha Team")
+        db.add(team)
+        db.flush()
+        db.add(TeamMembership(tenant_id=tenant_id, team_id=team.id,
+                              user_id=operator_id, team_role=Role.TEAM_LEAD.value))
+        db.commit()
+        target_id, team_id, other_team_id = target.id, team.id, other_team.id
+
+    with TestClient(app) as client:
+        headers = login(client, "alpha", "field", "test-password-789")
+        added = client.post(f"/api/v1/teams/{team_id}/members",
+                            params={"target_user_id": target_id, "team_role": "operator"}, headers=headers)
+        assert added.status_code == 204
+        denied = client.post(f"/api/v1/teams/{other_team_id}/members",
+                             params={"target_user_id": target_id, "team_role": "operator"}, headers=headers)
+        assert denied.status_code == 403
+        escalation = client.post(f"/api/v1/teams/{team_id}/members",
+                                 params={"target_user_id": target_id, "team_role": "team_lead"}, headers=headers)
+        assert escalation.status_code == 422
+
+
+def test_catalog_crud_and_soft_disable_is_scoped(seeded):
+    app, _, _, operator_id = seeded
+    with Session(app.state.engine) as db:
+        tenant_id = db.get(User, operator_id).tenant_id
+        team = Team(tenant_id=tenant_id, name="Operations")
+        db.add(team)
+        db.flush()
+        db.add(TeamMembership(tenant_id=tenant_id, team_id=team.id,
+                              user_id=operator_id, team_role=Role.OPERATOR.value))
+        team_id = team.id
+        db.commit()
+    with TestClient(app) as client:
+        admin_headers = login(client, "alpha")
+        team_updated = client.patch(f"/api/v1/teams/{team_id}", headers=admin_headers,
+                                    json={"name": "Operations North"})
+        assert team_updated.status_code == 200
+        zone = client.post("/api/v1/zones", headers=admin_headers, json={"name": "ZONE 01"})
+        assert zone.status_code == 201
+        channel = client.post("/api/v1/channels", headers=admin_headers, json={
+            "zone_id": zone.json()["id"], "team_id": team_id,
+            "name": "Operations", "channel_code": "ch-01"
+        })
+        assert channel.status_code == 201
+        operator_headers = login(client, "alpha", "field", "test-password-789")
+        assert len(client.get("/api/v1/teams", headers=operator_headers).json()) == 1
+        assert len(client.get("/api/v1/channels", headers=operator_headers).json()) == 1
+        assert len(client.get("/api/v1/zones", headers=operator_headers).json()) == 1
+        changed = client.patch(f"/api/v1/channels/{channel.json()['id']}",
+                               headers=admin_headers, json={"status": "disabled"})
+        assert changed.status_code == 200
+        assert client.get("/api/v1/channels", headers=operator_headers).json() == []
+        assert client.get("/api/v1/zones", headers=operator_headers).json() == []
+
+
+def test_organization_settings_are_owner_only_and_audited(seeded):
+    app, _, _, _ = seeded
+    with TestClient(app) as client:
+        operator_headers = login(client, "alpha", "field", "test-password-789")
+        denied = client.patch("/api/v1/organization", headers=operator_headers,
+                              json={"name": "Should Not Change"})
+        assert denied.status_code == 403
+
+        owner_headers = login(client, "alpha")
+        changed = client.patch("/api/v1/organization", headers=owner_headers,
+                               json={"code": "alpha-new", "name": "Alpha Operations"})
+        assert changed.status_code == 200
+        assert changed.json()["code"] == "alpha-new"
+        assert client.get("/api/v1/organization", headers=owner_headers).json()["name"] == "Alpha Operations"
+        old_code = client.post("/api/v1/auth/login", json={
+            "organization_code": "alpha", "login": "admin", "password": "test-password-123"
+        })
+        new_code = client.post("/api/v1/auth/login", json={
+            "organization_code": "alpha-new", "login": "admin", "password": "test-password-123"
+        })
+        assert old_code.status_code == 401
+        assert new_code.status_code == 200
+        logs = client.get("/api/v1/audit-logs", headers=owner_headers)
+        assert any(item["action"] == "organization.update" for item in logs.json())
