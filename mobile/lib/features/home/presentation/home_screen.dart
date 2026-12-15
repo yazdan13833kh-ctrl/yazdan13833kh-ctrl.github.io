@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/tactical_theme.dart';
+import '../../admin/presentation/admin_management_screen.dart';
+import '../../admin/presentation/team_lead_teams_screen.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/data/auth_repository.dart';
 
@@ -27,6 +29,33 @@ class HomeScreen extends ConsumerWidget {
           padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 28),
           children: [
             const _SessionBanner(),
+            if (user.role == 'owner' ||
+                user.role == 'admin' ||
+                user.role == 'team_lead') ...[
+              const SizedBox(height: 14),
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => user.role == 'team_lead'
+                        ? const TeamLeadTeamsScreen()
+                        : AdminManagementScreen(
+                            userId: user.id,
+                            role: user.role,
+                          ),
+                  ),
+                ),
+                icon: Icon(
+                  user.role == 'team_lead'
+                      ? Icons.groups_2_outlined
+                      : Icons.admin_panel_settings_outlined,
+                ),
+                label: Text(
+                  user.role == 'team_lead'
+                      ? 'مدیریت اعضای تیم'
+                      : 'مدیریت سازمان',
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Card(
               child: Padding(

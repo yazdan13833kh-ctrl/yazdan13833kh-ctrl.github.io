@@ -8,4 +8,4 @@ This repository is being extended as the single source of truth for the Team Ras
 - No production secrets or customer data belong in Git. Start from `backend/.env.example` and inject real values through a secret manager/environment.
 - Work is performed in short-lived `feature/*` branches and reviewed before merge.
 
-Current status: Phase 1 is in progress. Backend auth/RBAC and first mobile login/home slices exist; this is not production-ready and later modules remain unimplemented.
+Current status: Phase 1 is in progress. Backend auth/RBAC and first mobile login/home/management slices exist; this is not production-ready and later modules remain unimplemented.

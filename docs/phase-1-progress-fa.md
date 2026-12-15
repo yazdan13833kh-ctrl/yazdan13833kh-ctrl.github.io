@@ -4,7 +4,7 @@
 - تغییرات روی Branch `feature/phase-1-core`؛ فایل‌های قبلی سایت شخصی حفظ شده‌اند.
 - Backend FastAPI با سازمان چندمستاجری، کاربران/نقش‌ها، تیم، زون، کانال، عضویت‌ها و Audit Log.
 - ورود نام‌کاربری/رمز با کد سازمان، JWT کوتاه‌عمر و Refresh چرخشی، کنترل مجوز سمت سرور و Bootstrap یک‌باره Owner.
-- اپ Flutter: ورود فارسی RTL، تم تاکتیکی تیره، Riverpod، Dio، نگهداری توکن در Secure Storage، بازیابی نشست و خروج؛ صفحه خانه فقط محدوده آماده/نا آماده بودن ماژول‌ها را صریح نشان می‌دهد.
+- اپ Flutter: ورود فارسی RTL، تم تاکتیکی تیره، Riverpod، Dio، نگهداری توکن در Secure Storage، بازیابی نشست و refresh/retry خودکار 401؛ Owner/Admin مدیریت کاربران/تیم/زون/کانال و Team Lead مدیریت اعضای تیم‌های تخصیص‌یافته را می‌بیند. قابلیت‌های آینده صریحاً غیرفعال نمایش داده می‌شوند.
 
 ## قراردادهای فعلی
 - مسیر API: `/api/v1`; سلامت سرویس: `/health`.
@@ -27,7 +27,7 @@
 
 ## وضعیت آزمون‌های این گام
 - Backend: ۱۱ تست موفق؛ Ruff check/format؛ Migration upgrade/downgrade/upgrade و `alembic check` موفق روی SQLite.
-- Flutter: `flutter analyze` بدون issue؛ ۶ تست (۳ widget و ۳ repository/token-refresh) موفق روی Flutter 3.50.3.
+- Flutter: `flutter analyze` بدون issue؛ ۸ تست (۵ widget/صفحه، شامل Owner/Admin و Team Lead و عضویت تیم؛ ۳ repository/token-refresh) موفق روی Flutter 3.50.3.
 - Android APK و iOS build روی ابزار native اجرا نشده‌اند؛ Android SDK و Xcode در محیط حاضر نیستند. تست native، signing و یکپارچگی API با سرور زنده هنوز لازم‌اند.
 
 ## موارد باز پیش از تکمیل فاز ۱
@@ -35,5 +35,5 @@
 - Rate limiting توزیع‌شده ورود، سیاست قفل حساب، تغییر/بازیابی رمز و Audit ورود ناموفق.
 - ابطال فوری Access Token در Logout؛ در حال حاضر فقط Refresh نشست باطل می‌شود و Access JWT حداکثر تا پایان TTL کوتاهش قابل استفاده است.
 - آزمون‌های PostgreSQL و تست واقعی tenant-isolation در سطح دیتابیس، نه فقط SQLite.
-- صفحات موبایل برای مدیریت کاربران/تیم/زون/کانال هنوز پیاده‌سازی نشده‌اند.
+- موبایل: ایجاد/فهرست/فعال‌سازی کاربران و موجودیت‌های سازمانی، و جست‌وجو/افزودن/برداشتن عضویت تیم (برای Team Lead فقط تیم‌های مجاز) پیاده شده است؛ ویرایش نام/نقش و رابط مدیریت عضویت کانال هنوز باقی است. هیچ تست end-to-end با سرور زنده اجرا نشده است.
 - ساخت Native APK/IPA، signing، حداقل نسخه‌های پشتیبانی و شناسه نهایی بسته پیش از انتشار تعیین/آزموده شوند.

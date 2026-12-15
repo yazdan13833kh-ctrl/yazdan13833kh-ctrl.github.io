@@ -1,6 +1,6 @@
 # Team Rasad Mobile
 
-Flutter app for Android/iOS. Current slice: Persian RTL login, secure token storage, refresh-on-session-restore, single-flight request-time Dio refresh/401 retry, logout, authenticated shell, tactical dark theme.
+Flutter app for Android/iOS. Current slice: Persian RTL login, secure token storage, refresh-on-session-restore and single-flight request-time Dio refresh/401 retry, logout, authenticated shell, tactical dark theme, Owner/Admin management of users, teams, zones, and channels, and Team Lead management of assigned team membership. Edit forms, channel membership UI, live API integration, and native builds remain outstanding.
 
 ## Local setup
 
