@@ -90,6 +90,25 @@ class ZonePatch(BaseModel):
     status: str | None = None
 
 
+class DeviceCreate(BaseModel):
+    device_code: str = Field(min_length=2, max_length=80)
+    display_name: str = Field(min_length=1, max_length=160)
+    model_name: str = Field(default="RADIO-SIM", min_length=1, max_length=80)
+    team_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("device_code")
+    @classmethod
+    def normalize_device_code(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class DevicePatch(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=160)
+    model_name: str | None = Field(default=None, min_length=1, max_length=80)
+    team_id: int | None = Field(default=None, gt=0)
+    status: str | None = None
+
+
 class ChannelCreate(BaseModel):
     zone_id: int = Field(gt=0)
     team_id: int | None = Field(default=None, gt=0)
@@ -148,6 +167,18 @@ class ChannelRead(BaseModel):
     channel_code: str
     priority: int
     status: str
+
+
+class DeviceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    tenant_id: int
+    team_id: int | None
+    device_code: str
+    display_name: str
+    model_name: str
+    status: str
+    is_simulated: bool
 
 
 class AuditRead(BaseModel):

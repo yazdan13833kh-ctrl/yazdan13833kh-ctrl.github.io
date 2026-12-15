@@ -8,4 +8,4 @@ This repository is being extended as the single source of truth for the Team Ras
 - No production secrets or customer data belong in Git. Start from `backend/.env.example` and inject real values through a secret manager/environment.
 - Work is performed in short-lived `feature/*` branches and reviewed before merge.
 
-Current status: Phase 1 is in progress. Backend auth/RBAC and first mobile login/home/management slices exist; this is not production-ready and later modules remain unimplemented.
+Current status: Phase 1 core is merged to `main`; Phase 2 is in progress on `feature/phase-2-radio-device` with tenant-scoped simulated device registry and an explicitly non-hardware radio mockup. This is not production-ready; live deployment, native builds, and real radio interoperability remain unverified.

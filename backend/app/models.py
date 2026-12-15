@@ -115,6 +115,27 @@ class Channel(Base):
     status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
 
 
+class Device(Base):
+    __tablename__ = "devices"
+    __table_args__ = (UniqueConstraint("tenant_id", "device_code", name="uq_device_tenant_code"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    team_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"), index=True
+    )
+    device_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(80), default="RADIO-SIM", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
+    is_simulated: Mapped[bool] = mapped_column(default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class ChannelMembership(Base):
     __tablename__ = "channel_members"
     __table_args__ = (UniqueConstraint("channel_id", "user_id", name="uq_channel_member"),)

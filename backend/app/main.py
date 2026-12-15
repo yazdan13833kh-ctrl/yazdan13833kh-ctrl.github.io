@@ -19,6 +19,7 @@ from .models import (
     Base,
     Channel,
     ChannelMembership,
+    Device,
     Organization,
     RefreshSession,
     Role,
@@ -32,6 +33,9 @@ from .schemas import (
     ChannelCreate,
     ChannelPatch,
     ChannelRead,
+    DeviceCreate,
+    DevicePatch,
+    DeviceRead,
     LoginRequest,
     LogoutRequest,
     OrganizationPatch,
@@ -855,6 +859,145 @@ def create_app(
             db.rollback()
             raise HTTPException(status_code=409, detail="نام کانال در این زون تکراری است")
         return channel
+
+    @app.post("/api/v1/devices", response_model=DeviceRead, status_code=201)
+    def create_device(
+        payload: DeviceCreate,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        is_admin = user.role in (Role.OWNER.value, Role.ADMIN.value)
+        if not is_admin and (
+            user.role != Role.TEAM_LEAD.value
+            or payload.team_id is None
+            or not can_manage_team(user, payload.team_id, db)
+        ):
+            raise HTTPException(status_code=403, detail="مدیریت دستگاه در این محدوده مجاز نیست")
+        if payload.team_id is None:
+            team = None
+        else:
+            team = db.scalar(
+                select(Team).where(
+                    Team.id == payload.team_id,
+                    Team.tenant_id == user.tenant_id,
+                    Team.status == "active",
+                )
+            )
+            if team is None:
+                raise HTTPException(status_code=404, detail="تیم فعال در این سازمان یافت نشد")
+        row = Device(
+            tenant_id=user.tenant_id,
+            team_id=team.id if team else None,
+            device_code=payload.device_code,
+            display_name=payload.display_name.strip(),
+            model_name=payload.model_name.strip(),
+            is_simulated=True,
+        )
+        db.add(row)
+        try:
+            db.flush()
+            audit(
+                db,
+                user,
+                "device.create",
+                "device",
+                row.id,
+                {"device_code": row.device_code, "team_id": row.team_id, "simulated": True},
+            )
+            db.commit()
+            db.refresh(row)
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="این شناسه دستگاه در سازمان ثبت شده است")
+        return row
+
+    @app.get("/api/v1/devices", response_model=list[DeviceRead])
+    def list_devices(
+        q: str | None = Query(default=None, min_length=2, max_length=100),
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        query = select(Device).where(Device.tenant_id == user.tenant_id)
+        if user.role == Role.TEAM_LEAD.value:
+            managed_team_ids = select(TeamMembership.team_id).where(
+                TeamMembership.user_id == user.id,
+                TeamMembership.tenant_id == user.tenant_id,
+                TeamMembership.team_role == Role.TEAM_LEAD.value,
+            )
+            query = query.where(Device.team_id.in_(managed_team_ids))
+        elif user.role not in (Role.OWNER.value, Role.ADMIN.value):
+            team_ids = select(TeamMembership.team_id).where(
+                TeamMembership.user_id == user.id,
+                TeamMembership.tenant_id == user.tenant_id,
+            )
+            query = query.where(
+                Device.status == "active",
+                Device.team_id.is_not(None),
+                Device.team_id.in_(team_ids),
+            )
+        if q:
+            pattern = f"%{q.strip()}%"
+            query = query.where(
+                Device.device_code.ilike(pattern)
+                | Device.display_name.ilike(pattern)
+                | Device.model_name.ilike(pattern)
+            )
+        return list(db.scalars(query.order_by(Device.id)))
+
+    @app.patch("/api/v1/devices/{device_id}", response_model=DeviceRead)
+    def update_device(
+        device_id: int,
+        payload: DevicePatch,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        values = payload.model_dump(exclude_unset=True)
+        if not values:
+            raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
+        if any(value is None and field != "team_id" for field, value in values.items()):
+            raise HTTPException(status_code=422, detail="مقدار خالی برای این فیلدها مجاز نیست")
+        row = db.scalar(
+            select(Device).where(Device.id == device_id, Device.tenant_id == user.tenant_id)
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="دستگاه در این سازمان یافت نشد")
+        is_admin = user.role in (Role.OWNER.value, Role.ADMIN.value)
+        if not is_admin and (row.team_id is None or not can_manage_team(user, row.team_id, db)):
+            raise HTTPException(status_code=403, detail="مدیریت این دستگاه در محدوده شما مجاز نیست")
+        if "team_id" in values:
+            new_team_id = values["team_id"]
+            if new_team_id is None:
+                if not is_admin:
+                    raise HTTPException(
+                        status_code=403, detail="فقط مدیر می‌تواند دستگاه را از تیم جدا کند"
+                    )
+            else:
+                team = db.scalar(
+                    select(Team).where(
+                        Team.id == new_team_id,
+                        Team.tenant_id == user.tenant_id,
+                        Team.status == "active",
+                    )
+                )
+                if team is None:
+                    raise HTTPException(status_code=404, detail="تیم فعال در این سازمان یافت نشد")
+                if not is_admin and not can_manage_team(user, team.id, db):
+                    raise HTTPException(
+                        status_code=403, detail="انتقال دستگاه به این تیم مجاز نیست"
+                    )
+        if values.get("status") not in (None, "active", "disabled"):
+            raise HTTPException(status_code=422, detail="وضعیت دستگاه نامعتبر است")
+        for field in ("display_name", "model_name"):
+            if field in values:
+                values[field] = values[field].strip()
+                if not values[field]:
+                    raise HTTPException(status_code=422, detail="نام دستگاه نمی‌تواند خالی باشد")
+        for field, value in values.items():
+            setattr(row, field, value)
+        audit(db, user, "device.update", "device", row.id, {"fields": sorted(values)})
+        db.commit()
+        db.refresh(row)
+        return row
 
     @app.get("/api/v1/channels", response_model=list[ChannelRead])
     def list_channels(user: User = Depends(current_user), db: Session = Depends(get_db)):

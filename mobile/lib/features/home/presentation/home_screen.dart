@@ -5,6 +5,8 @@ import '../../../core/theme/tactical_theme.dart';
 import '../../admin/presentation/admin_management_screen.dart';
 import '../../admin/presentation/team_lead_teams_screen.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../radio/presentation/device_management_screen.dart';
+import '../../radio/presentation/radio_simulator_screen.dart';
 import '../../auth/data/auth_repository.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -29,6 +31,30 @@ class HomeScreen extends ConsumerWidget {
           padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 28),
           children: [
             const _SessionBanner(),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const RadioSimulatorScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.settings_input_antenna_rounded),
+              label: const Text('بازکردن ماکت تعاملی بیسیم'),
+            ),
+            if (user.role == 'owner' ||
+                user.role == 'admin' ||
+                user.role == 'team_lead') ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => DeviceManagementScreen(role: user.role),
+                  ),
+                ),
+                icon: const Icon(Icons.devices_other_rounded),
+                label: const Text('مدیریت دستگاه‌ها'),
+              ),
+            ],
             if (user.role == 'owner' ||
                 user.role == 'admin' ||
                 user.role == 'team_lead') ...[
@@ -117,7 +143,8 @@ class HomeScreen extends ConsumerWidget {
             const _ModuleRow(
               icon: Icons.cell_tower_rounded,
               title: 'بیسیم و دستگاه‌ها',
-              subtitle: 'در مرحله بعدی محصول',
+              subtitle: 'ماکت تعاملی بیسیم و ثبت دستگاه شبیه‌سازی‌شده در این فاز فعال است.',
+              available: true,
             ),
             const SizedBox(height: 10),
             const _ModuleRow(
