@@ -6,25 +6,55 @@ from collections.abc import Generator
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Engine, create_engine, select
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from .models import (
-    AuditLog, Base, Channel, ChannelMembership, Organization, RefreshSession, Role, Team,
-    TeamMembership, User, Zone,
+    AuditLog,
+    Base,
+    Channel,
+    ChannelMembership,
+    Organization,
+    RefreshSession,
+    Role,
+    Team,
+    TeamMembership,
+    User,
+    Zone,
 )
 from .schemas import (
-    AuditRead, ChannelCreate, ChannelPatch, ChannelRead, LoginRequest, LogoutRequest,
-    OrganizationPatch, OrganizationRead, RefreshRequest, TeamCreate, TeamPatch, TeamRead,
-    TokenResponse, UserCreate, UserPatch, UserRead, ZoneCreate, ZonePatch, ZoneRead,
+    AuditRead,
+    ChannelCreate,
+    ChannelPatch,
+    ChannelRead,
+    LoginRequest,
+    LogoutRequest,
+    OrganizationPatch,
+    OrganizationRead,
+    RefreshRequest,
+    TeamCreate,
+    TeamPatch,
+    TeamRead,
+    TokenResponse,
+    UserCreate,
+    UserPatch,
+    UserRead,
+    ZoneCreate,
+    ZonePatch,
+    ZoneRead,
 )
 from .security import (
-    create_access_token, decode_access_token, digest_refresh_token,
-    hash_password, new_refresh_token, verify_password,
+    create_access_token,
+    decode_access_token,
+    digest_refresh_token,
+    hash_password,
+    new_refresh_token,
+    verify_password,
 )
 
 bearer = HTTPBearer(auto_error=False)
@@ -43,12 +73,19 @@ def _engine(url: str) -> Engine:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
+
     return engine
 
 
-def create_app(*, database_url: str | None = None, jwt_secret: str | None = None,
-               jwt_issuer: str | None = None, access_token_minutes: int | None = None,
-               refresh_token_days: int | None = None, create_schema: bool = False) -> FastAPI:
+def create_app(
+    *,
+    database_url: str | None = None,
+    jwt_secret: str | None = None,
+    jwt_issuer: str | None = None,
+    access_token_minutes: int | None = None,
+    refresh_token_days: int | None = None,
+    create_schema: bool = False,
+) -> FastAPI:
     secret = jwt_secret or os.getenv("JWT_SECRET")
     if not secret or len(secret.encode("utf-8")) < 32:
         raise RuntimeError("JWT_SECRET must be configured with at least 32 bytes")
@@ -82,22 +119,41 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         db: Session = Depends(get_db),
     ) -> User:
         if credentials is None:
-            raise HTTPException(status_code=401, detail="احراز هویت لازم است", headers={"WWW-Authenticate": "Bearer"})
+            raise HTTPException(
+                status_code=401,
+                detail="احراز هویت لازم است",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         try:
-            claims = decode_access_token(credentials.credentials,
-                                         secret=request.app.state.jwt_secret,
-                                         issuer=request.app.state.jwt_issuer)
+            claims = decode_access_token(
+                credentials.credentials,
+                secret=request.app.state.jwt_secret,
+                issuer=request.app.state.jwt_issuer,
+            )
             if claims.get("type") != "access":
                 raise ValueError("invalid token type")
             user_id = int(claims["sub"])
             tenant_id = int(claims["tid"])
-        except Exception:
-            raise HTTPException(status_code=401, detail="توکن نامعتبر یا منقضی است", headers={"WWW-Authenticate": "Bearer"})
-        user = db.scalar(select(User).join(Organization, Organization.id == User.tenant_id).where(
-            User.id == user_id, User.tenant_id == tenant_id, User.status == "active",
-            Organization.status == "active"))
+        except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+            raise HTTPException(
+                status_code=401,
+                detail="توکن نامعتبر یا منقضی است",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user = db.scalar(
+            select(User)
+            .join(Organization, Organization.id == User.tenant_id)
+            .where(
+                User.id == user_id,
+                User.tenant_id == tenant_id,
+                User.status == "active",
+                Organization.status == "active",
+            )
+        )
         if user is None:
-            raise HTTPException(status_code=401, detail="کاربر فعال نیست", headers={"WWW-Authenticate": "Bearer"})
+            raise HTTPException(
+                status_code=401, detail="کاربر فعال نیست", headers={"WWW-Authenticate": "Bearer"}
+            )
         return user
 
     def require_admin(user: User = Depends(current_user)) -> User:
@@ -113,25 +169,44 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     def can_manage_team(user: User, team_id: int, db: Session) -> bool:
         if user.role in (Role.OWNER.value, Role.ADMIN.value):
             return True
-        return db.scalar(select(TeamMembership.id).join(Team, Team.id == TeamMembership.team_id).where(
-            TeamMembership.tenant_id == user.tenant_id,
-            TeamMembership.team_id == team_id,
-            TeamMembership.user_id == user.id,
-            TeamMembership.team_role == Role.TEAM_LEAD.value,
-            Team.status == "active",
-        )) is not None
+        return (
+            db.scalar(
+                select(TeamMembership.id)
+                .join(Team, Team.id == TeamMembership.team_id)
+                .where(
+                    TeamMembership.tenant_id == user.tenant_id,
+                    TeamMembership.team_id == team_id,
+                    TeamMembership.user_id == user.id,
+                    TeamMembership.team_role == Role.TEAM_LEAD.value,
+                    Team.status == "active",
+                )
+            )
+            is not None
+        )
 
     def can_manage_channel(user: User, channel: Channel, db: Session) -> bool:
         if user.role in (Role.OWNER.value, Role.ADMIN.value):
             return True
         return channel.team_id is not None and can_manage_team(user, channel.team_id, db)
 
-    def audit(db: Session, user: User, action: str, resource_type: str,
-              resource_id: int | str | None = None, details: dict | None = None) -> None:
-        db.add(AuditLog(tenant_id=user.tenant_id, actor_user_id=user.id,
-                        action=action, resource_type=resource_type,
-                        resource_id=str(resource_id) if resource_id is not None else None,
-                        details=json.dumps(details, ensure_ascii=False) if details else None))
+    def audit(
+        db: Session,
+        user: User,
+        action: str,
+        resource_type: str,
+        resource_id: int | str | None = None,
+        details: dict | None = None,
+    ) -> None:
+        db.add(
+            AuditLog(
+                tenant_id=user.tenant_id,
+                actor_user_id=user.id,
+                action=action,
+                resource_type=resource_type,
+                resource_id=str(resource_id) if resource_id is not None else None,
+                details=json.dumps(details, ensure_ascii=False) if details else None,
+            )
+        )
 
     app.state.get_db = get_db
     app.state.current_user = current_user
@@ -142,33 +217,57 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     def health():
         return {"status": "ok"}
 
-    def issue_tokens(user: User, request: Request, db: Session, family_id: str | None = None) -> TokenResponse:
+    def issue_tokens(
+        user: User, request: Request, db: Session, family_id: str | None = None
+    ) -> TokenResponse:
         now = datetime.now(timezone.utc)
         refresh_token = new_refresh_token()
-        db.add(RefreshSession(
-            tenant_id=user.tenant_id,
-            user_id=user.id,
-            family_id=family_id or str(uuid4()),
-            token_hash=digest_refresh_token(refresh_token),
-            expires_at=now + timedelta(days=request.app.state.refresh_token_days),
-        ))
+        db.add(
+            RefreshSession(
+                tenant_id=user.tenant_id,
+                user_id=user.id,
+                family_id=family_id or str(uuid4()),
+                token_hash=digest_refresh_token(refresh_token),
+                expires_at=now + timedelta(days=request.app.state.refresh_token_days),
+            )
+        )
         access_token = create_access_token(
-            user_id=user.id, tenant_id=user.tenant_id,
+            user_id=user.id,
+            tenant_id=user.tenant_id,
             secret=request.app.state.jwt_secret,
             issuer=request.app.state.jwt_issuer,
             minutes=request.app.state.access_token_minutes,
         )
-        return TokenResponse(access_token=access_token, refresh_token=refresh_token,
-                             expires_in=request.app.state.access_token_minutes * 60)
+        return TokenResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_in=request.app.state.access_token_minutes * 60,
+        )
 
     @app.post("/api/v1/auth/login", response_model=TokenResponse)
     def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-        org = db.scalar(select(Organization).where(Organization.code == payload.organization_code,
-                                                   Organization.status == "active"))
-        user = None if org is None else db.scalar(select(User).where(
-            User.tenant_id == org.id, User.login == payload.login.strip().casefold()))
-        if user is None or user.status != "active" or not verify_password(payload.password, user.password_hash):
-            raise HTTPException(status_code=401, detail="نام سازمان، نام کاربری یا رمز عبور نادرست است")
+        org = db.scalar(
+            select(Organization).where(
+                Organization.code == payload.organization_code, Organization.status == "active"
+            )
+        )
+        user = (
+            None
+            if org is None
+            else db.scalar(
+                select(User).where(
+                    User.tenant_id == org.id, User.login == payload.login.strip().casefold()
+                )
+            )
+        )
+        if (
+            user is None
+            or user.status != "active"
+            or not verify_password(payload.password, user.password_hash)
+        ):
+            raise HTTPException(
+                status_code=401, detail="نام سازمان، نام کاربری یا رمز عبور نادرست است"
+            )
         response = issue_tokens(user, request, db)
         db.commit()
         return response
@@ -176,8 +275,9 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     @app.post("/api/v1/auth/refresh", response_model=TokenResponse)
     def refresh(payload: RefreshRequest, request: Request, db: Session = Depends(get_db)):
         token_hash = digest_refresh_token(payload.refresh_token)
-        session = db.scalar(select(RefreshSession).where(
-            RefreshSession.token_hash == token_hash).with_for_update())
+        session = db.scalar(
+            select(RefreshSession).where(RefreshSession.token_hash == token_hash).with_for_update()
+        )
         if session is None:
             raise HTTPException(status_code=401, detail="توکن Refresh معتبر نیست")
         now = datetime.now(timezone.utc)
@@ -190,14 +290,24 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
                 RefreshSession.revoked_at.is_(None),
             ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
             db.commit()
-            raise HTTPException(status_code=401, detail="استفاده مجدد از Refresh Token شناسایی شد؛ ورود دوباره لازم است")
+            raise HTTPException(
+                status_code=401,
+                detail="استفاده مجدد از Refresh Token شناسایی شد؛ ورود دوباره لازم است",
+            )
         if expiry <= now:
             session.revoked_at = now
             db.commit()
             raise HTTPException(status_code=401, detail="توکن Refresh منقضی شده است")
-        user = db.scalar(select(User).join(Organization, Organization.id == User.tenant_id).where(
-            User.id == session.user_id, User.tenant_id == session.tenant_id,
-            User.status == "active", Organization.status == "active"))
+        user = db.scalar(
+            select(User)
+            .join(Organization, Organization.id == User.tenant_id)
+            .where(
+                User.id == session.user_id,
+                User.tenant_id == session.tenant_id,
+                User.status == "active",
+                Organization.status == "active",
+            )
+        )
         if user is None:
             session.revoked_at = now
             db.commit()
@@ -209,12 +319,17 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return response
 
     @app.post("/api/v1/auth/logout", status_code=204)
-    def logout(payload: LogoutRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
-        session = db.scalar(select(RefreshSession).where(
-            RefreshSession.token_hash == digest_refresh_token(payload.refresh_token),
-            RefreshSession.user_id == user.id, RefreshSession.tenant_id == user.tenant_id,
-            RefreshSession.revoked_at.is_(None),
-        ))
+    def logout(
+        payload: LogoutRequest, user: User = Depends(current_user), db: Session = Depends(get_db)
+    ):
+        session = db.scalar(
+            select(RefreshSession).where(
+                RefreshSession.token_hash == digest_refresh_token(payload.refresh_token),
+                RefreshSession.user_id == user.id,
+                RefreshSession.tenant_id == user.tenant_id,
+                RefreshSession.revoked_at.is_(None),
+            )
+        )
         if session is not None:
             session.revoked_at = datetime.now(timezone.utc)
             audit(db, user, "auth.logout", "refresh_session", session.id)
@@ -227,22 +342,31 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
 
     @app.get("/api/v1/organization", response_model=OrganizationRead)
     def get_organization(user: User = Depends(current_user), db: Session = Depends(get_db)):
-        org = db.scalar(select(Organization).where(
-            Organization.id == user.tenant_id, Organization.status == "active"))
+        org = db.scalar(
+            select(Organization).where(
+                Organization.id == user.tenant_id, Organization.status == "active"
+            )
+        )
         if org is None:
             raise HTTPException(status_code=404, detail="سازمان فعال یافت نشد")
         return org
 
     @app.patch("/api/v1/organization", response_model=OrganizationRead)
-    def update_organization(payload: OrganizationPatch,
-                            user: User = Depends(require_owner), db: Session = Depends(get_db)):
+    def update_organization(
+        payload: OrganizationPatch,
+        user: User = Depends(require_owner),
+        db: Session = Depends(get_db),
+    ):
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
         if any(value is None for value in values.values()):
             raise HTTPException(status_code=422, detail="مقدار null برای این فیلدها مجاز نیست")
-        org = db.scalar(select(Organization).where(
-            Organization.id == user.tenant_id, Organization.status == "active"))
+        org = db.scalar(
+            select(Organization).where(
+                Organization.id == user.tenant_id, Organization.status == "active"
+            )
+        )
         if org is None:
             raise HTTPException(status_code=404, detail="سازمان فعال یافت نشد")
         if "code" in values:
@@ -256,8 +380,9 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         for field, value in values.items():
             setattr(org, field, value)
         try:
-            audit(db, user, "organization.update", "organization", org.id,
-                  {"fields": sorted(values)})
+            audit(
+                db, user, "organization.update", "organization", org.id, {"fields": sorted(values)}
+            )
             db.commit()
             db.refresh(org)
         except IntegrityError:
@@ -267,18 +392,33 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
 
     @app.get("/api/v1/users", response_model=list[UserRead])
     def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db)):
-        return list(db.scalars(select(User).where(User.tenant_id == user.tenant_id).order_by(User.id)))
+        return list(
+            db.scalars(select(User).where(User.tenant_id == user.tenant_id).order_by(User.id))
+        )
 
     @app.post("/api/v1/users", response_model=UserRead, status_code=201)
-    def create_user(payload: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-        allowed_roles = {Role.ADMIN.value, Role.TEAM_LEAD.value, Role.OPERATOR.value, Role.VIEWER.value}
+    def create_user(
+        payload: UserCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)
+    ):
+        allowed_roles = {
+            Role.ADMIN.value,
+            Role.TEAM_LEAD.value,
+            Role.OPERATOR.value,
+            Role.VIEWER.value,
+        }
         if payload.role not in allowed_roles:
             raise HTTPException(status_code=422, detail="نقش درخواستی قابل تخصیص نیست")
         if user.role != Role.OWNER.value and payload.role == Role.ADMIN.value:
-            raise HTTPException(status_code=403, detail="فقط مالک سازمان می‌تواند مدیر سازمان ایجاد کند")
-        created = User(tenant_id=user.tenant_id, login=payload.login,
-                       display_name=payload.display_name.strip(),
-                       password_hash=hash_password(payload.password), role=payload.role)
+            raise HTTPException(
+                status_code=403, detail="فقط مالک سازمان می‌تواند مدیر سازمان ایجاد کند"
+            )
+        created = User(
+            tenant_id=user.tenant_id,
+            login=payload.login,
+            display_name=payload.display_name.strip(),
+            password_hash=hash_password(payload.password),
+            role=payload.role,
+        )
         db.add(created)
         try:
             db.flush()
@@ -291,27 +431,45 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return created
 
     @app.patch("/api/v1/users/{target_user_id}", response_model=UserRead)
-    def update_user(target_user_id: int, payload: UserPatch,
-                    user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def update_user(
+        target_user_id: int,
+        payload: UserPatch,
+        user: User = Depends(require_admin),
+        db: Session = Depends(get_db),
+    ):
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
         if any(value is None for value in values.values()):
             raise HTTPException(status_code=422, detail="مقدار null برای این فیلدها مجاز نیست")
-        target = db.scalar(select(User).where(
-            User.id == target_user_id, User.tenant_id == user.tenant_id))
+        target = db.scalar(
+            select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id)
+        )
         if target is None:
             raise HTTPException(status_code=404, detail="کاربر در این سازمان یافت نشد")
-        if target.role == Role.OWNER.value or (user.role != Role.OWNER.value and target.role == Role.ADMIN.value):
-            raise HTTPException(status_code=403, detail="تغییر این حساب فقط در اختیار مالک سازمان است")
+        if target.role == Role.OWNER.value or (
+            user.role != Role.OWNER.value and target.role == Role.ADMIN.value
+        ):
+            raise HTTPException(
+                status_code=403, detail="تغییر این حساب فقط در اختیار مالک سازمان است"
+            )
         if target.id == user.id and ("role" in values or values.get("status") == "disabled"):
-            raise HTTPException(status_code=409, detail="نمی‌توانید نقش یا وضعیت حساب خود را تغییر دهید")
+            raise HTTPException(
+                status_code=409, detail="نمی‌توانید نقش یا وضعیت حساب خود را تغییر دهید"
+            )
         if "role" in values:
-            allowed_roles = {Role.ADMIN.value, Role.TEAM_LEAD.value, Role.OPERATOR.value, Role.VIEWER.value}
+            allowed_roles = {
+                Role.ADMIN.value,
+                Role.TEAM_LEAD.value,
+                Role.OPERATOR.value,
+                Role.VIEWER.value,
+            }
             if values["role"] not in allowed_roles:
                 raise HTTPException(status_code=422, detail="نقش درخواستی نامعتبر است")
             if user.role != Role.OWNER.value and values["role"] == Role.ADMIN.value:
-                raise HTTPException(status_code=403, detail="فقط مالک سازمان می‌تواند مدیر سازمان تعیین کند")
+                raise HTTPException(
+                    status_code=403, detail="فقط مالک سازمان می‌تواند مدیر سازمان تعیین کند"
+                )
         if "status" in values and values["status"] not in ("active", "disabled"):
             raise HTTPException(status_code=422, detail="وضعیت کاربر نامعتبر است")
         for field, value in values.items():
@@ -326,7 +484,9 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return target
 
     @app.post("/api/v1/teams", response_model=TeamRead, status_code=201)
-    def create_team(payload: TeamCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def create_team(
+        payload: TeamCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)
+    ):
         row = Team(tenant_id=user.tenant_id, name=payload.name.strip())
         db.add(row)
         try:
@@ -340,8 +500,12 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return row
 
     @app.patch("/api/v1/teams/{team_id}", response_model=TeamRead)
-    def update_team(team_id: int, payload: TeamPatch,
-                    user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def update_team(
+        team_id: int,
+        payload: TeamPatch,
+        user: User = Depends(require_admin),
+        db: Session = Depends(get_db),
+    ):
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
@@ -372,46 +536,75 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         query = select(Team).where(Team.tenant_id == user.tenant_id)
         if user.role not in (Role.OWNER.value, Role.ADMIN.value):
             query = query.join(TeamMembership, TeamMembership.team_id == Team.id).where(
-                TeamMembership.user_id == user.id, TeamMembership.tenant_id == user.tenant_id,
-                Team.status == "active")
+                TeamMembership.user_id == user.id,
+                TeamMembership.tenant_id == user.tenant_id,
+                Team.status == "active",
+            )
         return list(db.scalars(query.order_by(Team.id)).unique())
 
     @app.post("/api/v1/teams/{team_id}/members", status_code=204)
-    def add_team_member(team_id: int, target_user_id: int, team_role: str = "operator",
-                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    def add_team_member(
+        team_id: int,
+        target_user_id: int,
+        team_role: str = "operator",
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
         team = db.scalar(select(Team).where(Team.id == team_id, Team.tenant_id == user.tenant_id))
-        target = db.scalar(select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id))
+        target = db.scalar(
+            select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id)
+        )
         if team is None or target is None:
             raise HTTPException(status_code=404, detail="تیم یا کاربر در این سازمان یافت نشد")
         if not can_manage_team(user, team.id, db):
-            raise HTTPException(status_code=403, detail="فقط مدیر یا سرپرست همین تیم می‌تواند اعضا را مدیریت کند")
+            raise HTTPException(
+                status_code=403, detail="فقط مدیر یا سرپرست همین تیم می‌تواند اعضا را مدیریت کند"
+            )
         allowed_roles = (Role.TEAM_LEAD.value, Role.OPERATOR.value, Role.VIEWER.value)
         if user.role not in (Role.OWNER.value, Role.ADMIN.value):
             allowed_roles = (Role.OPERATOR.value, Role.VIEWER.value)
         if team_role not in allowed_roles:
             raise HTTPException(status_code=422, detail="نقش تیمی نامعتبر یا خارج از مجوز شما است")
-        db.add(TeamMembership(tenant_id=user.tenant_id, team_id=team.id,
-                              user_id=target.id, team_role=team_role))
+        db.add(
+            TeamMembership(
+                tenant_id=user.tenant_id, team_id=team.id, user_id=target.id, team_role=team_role
+            )
+        )
         try:
-            audit(db, user, "team.member.add", "team", team.id, {"user_id": target.id, "role": team_role})
+            audit(
+                db,
+                user,
+                "team.member.add",
+                "team",
+                team.id,
+                {"user_id": target.id, "role": team_role},
+            )
             db.commit()
         except IntegrityError:
             db.rollback()
             raise HTTPException(status_code=409, detail="کاربر از قبل عضو این تیم است")
 
     @app.delete("/api/v1/teams/{team_id}/members/{target_user_id}", status_code=204)
-    def remove_team_member(team_id: int, target_user_id: int,
-                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    def remove_team_member(
+        team_id: int,
+        target_user_id: int,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
         team = db.scalar(select(Team).where(Team.id == team_id, Team.tenant_id == user.tenant_id))
         if team is None:
             raise HTTPException(status_code=404, detail="تیم در این سازمان یافت نشد")
         if not can_manage_team(user, team.id, db):
-            raise HTTPException(status_code=403, detail="فقط مدیر یا سرپرست همین تیم می‌تواند اعضا را مدیریت کند")
-        membership = db.scalar(select(TeamMembership).where(
-            TeamMembership.tenant_id == user.tenant_id,
-            TeamMembership.team_id == team.id,
-            TeamMembership.user_id == target_user_id,
-        ))
+            raise HTTPException(
+                status_code=403, detail="فقط مدیر یا سرپرست همین تیم می‌تواند اعضا را مدیریت کند"
+            )
+        membership = db.scalar(
+            select(TeamMembership).where(
+                TeamMembership.tenant_id == user.tenant_id,
+                TeamMembership.team_id == team.id,
+                TeamMembership.user_id == target_user_id,
+            )
+        )
         if membership is None:
             raise HTTPException(status_code=404, detail="عضویت در این تیم یافت نشد")
         db.delete(membership)
@@ -420,7 +613,9 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return Response(status_code=204)
 
     @app.post("/api/v1/zones", response_model=ZoneRead, status_code=201)
-    def create_zone(payload: ZoneCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def create_zone(
+        payload: ZoneCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)
+    ):
         row = Zone(tenant_id=user.tenant_id, name=payload.name.strip())
         db.add(row)
         try:
@@ -434,8 +629,12 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return row
 
     @app.patch("/api/v1/zones/{zone_id}", response_model=ZoneRead)
-    def update_zone(zone_id: int, payload: ZonePatch,
-                    user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def update_zone(
+        zone_id: int,
+        payload: ZonePatch,
+        user: User = Depends(require_admin),
+        db: Session = Depends(get_db),
+    ):
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
@@ -465,31 +664,51 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     def list_zones(user: User = Depends(current_user), db: Session = Depends(get_db)):
         query = select(Zone).where(Zone.tenant_id == user.tenant_id)
         if user.role not in (Role.OWNER.value, Role.ADMIN.value):
-            active_team_ids = select(TeamMembership.team_id).join(
-                Team, Team.id == TeamMembership.team_id).where(
+            active_team_ids = (
+                select(TeamMembership.team_id)
+                .join(Team, Team.id == TeamMembership.team_id)
+                .where(
                     TeamMembership.user_id == user.id,
                     TeamMembership.tenant_id == user.tenant_id,
-                    Team.status == "active")
+                    Team.status == "active",
+                )
+            )
             direct_channel_ids = select(ChannelMembership.channel_id).where(
-                ChannelMembership.user_id == user.id,
-                ChannelMembership.tenant_id == user.tenant_id)
+                ChannelMembership.user_id == user.id, ChannelMembership.tenant_id == user.tenant_id
+            )
             query = query.join(Channel, Channel.zone_id == Zone.id).where(
-                Zone.status == "active", Channel.status == "active",
+                Zone.status == "active",
+                Channel.status == "active",
                 Channel.tenant_id == user.tenant_id,
                 Channel.team_id.is_(None) | Channel.team_id.in_(active_team_ids),
-                Channel.team_id.in_(active_team_ids) | Channel.id.in_(direct_channel_ids))
+                Channel.team_id.in_(active_team_ids) | Channel.id.in_(direct_channel_ids),
+            )
         return list(db.scalars(query.order_by(Zone.id)).unique())
 
     @app.post("/api/v1/channels", response_model=ChannelRead, status_code=201)
-    def create_channel(payload: ChannelCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)):
-        zone = db.scalar(select(Zone).where(Zone.id == payload.zone_id, Zone.tenant_id == user.tenant_id))
-        team = None if payload.team_id is None else db.scalar(select(Team).where(
-            Team.id == payload.team_id, Team.tenant_id == user.tenant_id))
+    def create_channel(
+        payload: ChannelCreate, user: User = Depends(require_admin), db: Session = Depends(get_db)
+    ):
+        zone = db.scalar(
+            select(Zone).where(Zone.id == payload.zone_id, Zone.tenant_id == user.tenant_id)
+        )
+        team = (
+            None
+            if payload.team_id is None
+            else db.scalar(
+                select(Team).where(Team.id == payload.team_id, Team.tenant_id == user.tenant_id)
+            )
+        )
         if zone is None or (payload.team_id is not None and team is None):
             raise HTTPException(status_code=404, detail="زون یا تیم در این سازمان یافت نشد")
-        row = Channel(tenant_id=user.tenant_id, zone_id=zone.id,
-                      team_id=team.id if team else None, name=payload.name.strip(),
-                      channel_code=payload.channel_code.strip().upper(), priority=payload.priority)
+        row = Channel(
+            tenant_id=user.tenant_id,
+            zone_id=zone.id,
+            team_id=team.id if team else None,
+            name=payload.name.strip(),
+            channel_code=payload.channel_code.strip().upper(),
+            priority=payload.priority,
+        )
         db.add(row)
         try:
             db.flush()
@@ -502,15 +721,20 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return row
 
     @app.patch("/api/v1/channels/{channel_id}", response_model=ChannelRead)
-    def update_channel(channel_id: int, payload: ChannelPatch,
-                       user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    def update_channel(
+        channel_id: int,
+        payload: ChannelPatch,
+        user: User = Depends(require_admin),
+        db: Session = Depends(get_db),
+    ):
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise HTTPException(status_code=422, detail="حداقل یک فیلد برای تغییر لازم است")
         if any(value is None and field != "team_id" for field, value in values.items()):
             raise HTTPException(status_code=422, detail="مقدار null برای این فیلدها مجاز نیست")
-        channel = db.scalar(select(Channel).where(
-            Channel.id == channel_id, Channel.tenant_id == user.tenant_id))
+        channel = db.scalar(
+            select(Channel).where(Channel.id == channel_id, Channel.tenant_id == user.tenant_id)
+        )
         if channel is None:
             raise HTTPException(status_code=404, detail="کانال در این سازمان یافت نشد")
         zone_id = values.get("zone_id", channel.zone_id)
@@ -518,8 +742,9 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         if zone is None:
             raise HTTPException(status_code=404, detail="زون در این سازمان یافت نشد")
         if "team_id" in values and values["team_id"] is not None:
-            team = db.scalar(select(Team).where(
-                Team.id == values["team_id"], Team.tenant_id == user.tenant_id))
+            team = db.scalar(
+                select(Team).where(Team.id == values["team_id"], Team.tenant_id == user.tenant_id)
+            )
             if team is None:
                 raise HTTPException(status_code=404, detail="تیم در این سازمان یافت نشد")
         if values.get("status") not in (None, "active", "disabled"):
@@ -547,34 +772,55 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
     def list_channels(user: User = Depends(current_user), db: Session = Depends(get_db)):
         query = select(Channel).where(Channel.tenant_id == user.tenant_id)
         if user.role not in (Role.OWNER.value, Role.ADMIN.value):
-            team_ids = select(TeamMembership.team_id).join(Team, Team.id == TeamMembership.team_id).where(
-                TeamMembership.user_id == user.id, TeamMembership.tenant_id == user.tenant_id,
-                Team.status == "active")
+            team_ids = (
+                select(TeamMembership.team_id)
+                .join(Team, Team.id == TeamMembership.team_id)
+                .where(
+                    TeamMembership.user_id == user.id,
+                    TeamMembership.tenant_id == user.tenant_id,
+                    Team.status == "active",
+                )
+            )
             channel_ids = select(ChannelMembership.channel_id).where(
-                ChannelMembership.user_id == user.id, ChannelMembership.tenant_id == user.tenant_id)
+                ChannelMembership.user_id == user.id, ChannelMembership.tenant_id == user.tenant_id
+            )
             query = query.where(Channel.status == "active")
             query = query.where(Channel.team_id.is_(None) | Channel.team_id.in_(team_ids))
             query = query.where((Channel.team_id.in_(team_ids)) | (Channel.id.in_(channel_ids)))
         return list(db.scalars(query.order_by(Channel.id)).unique())
 
     @app.post("/api/v1/channels/{channel_id}/members", status_code=204)
-    def add_channel_member(channel_id: int, target_user_id: int,
-                           user: User = Depends(current_user), db: Session = Depends(get_db)):
-        channel = db.scalar(select(Channel).where(Channel.id == channel_id, Channel.tenant_id == user.tenant_id))
-        target = db.scalar(select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id))
+    def add_channel_member(
+        channel_id: int,
+        target_user_id: int,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        channel = db.scalar(
+            select(Channel).where(Channel.id == channel_id, Channel.tenant_id == user.tenant_id)
+        )
+        target = db.scalar(
+            select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id)
+        )
         if channel is None or target is None:
             raise HTTPException(status_code=404, detail="کانال یا کاربر در این سازمان یافت نشد")
         if not can_manage_channel(user, channel, db):
-            raise HTTPException(status_code=403, detail="فقط مدیر یا سرپرست تیم کانال می‌تواند اعضا را مدیریت کند")
+            raise HTTPException(
+                status_code=403, detail="فقط مدیر یا سرپرست تیم کانال می‌تواند اعضا را مدیریت کند"
+            )
         if user.role not in (Role.OWNER.value, Role.ADMIN.value):
-            team_membership = db.scalar(select(TeamMembership.id).where(
-                TeamMembership.team_id == channel.team_id,
-                TeamMembership.user_id == target.id,
-                TeamMembership.tenant_id == user.tenant_id,
-            ))
+            team_membership = db.scalar(
+                select(TeamMembership.id).where(
+                    TeamMembership.team_id == channel.team_id,
+                    TeamMembership.user_id == target.id,
+                    TeamMembership.tenant_id == user.tenant_id,
+                )
+            )
             if team_membership is None:
                 raise HTTPException(status_code=409, detail="عضو کانال تیمی باید ابتدا عضو تیم شود")
-        db.add(ChannelMembership(tenant_id=user.tenant_id, channel_id=channel.id, user_id=target.id))
+        db.add(
+            ChannelMembership(tenant_id=user.tenant_id, channel_id=channel.id, user_id=target.id)
+        )
         try:
             audit(db, user, "channel.member.add", "channel", channel.id, {"user_id": target.id})
             db.commit()
@@ -583,19 +829,28 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
             raise HTTPException(status_code=409, detail="کاربر از قبل عضو این کانال است")
 
     @app.delete("/api/v1/channels/{channel_id}/members/{target_user_id}", status_code=204)
-    def remove_channel_member(channel_id: int, target_user_id: int,
-                              user: User = Depends(current_user), db: Session = Depends(get_db)):
-        channel = db.scalar(select(Channel).where(
-            Channel.id == channel_id, Channel.tenant_id == user.tenant_id))
+    def remove_channel_member(
+        channel_id: int,
+        target_user_id: int,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        channel = db.scalar(
+            select(Channel).where(Channel.id == channel_id, Channel.tenant_id == user.tenant_id)
+        )
         if channel is None:
             raise HTTPException(status_code=404, detail="کانال در این سازمان یافت نشد")
         if not can_manage_channel(user, channel, db):
-            raise HTTPException(status_code=403, detail="فقط مدیر یا سرپرست تیم کانال می‌تواند اعضا را مدیریت کند")
-        membership = db.scalar(select(ChannelMembership).where(
-            ChannelMembership.tenant_id == user.tenant_id,
-            ChannelMembership.channel_id == channel.id,
-            ChannelMembership.user_id == target_user_id,
-        ))
+            raise HTTPException(
+                status_code=403, detail="فقط مدیر یا سرپرست تیم کانال می‌تواند اعضا را مدیریت کند"
+            )
+        membership = db.scalar(
+            select(ChannelMembership).where(
+                ChannelMembership.tenant_id == user.tenant_id,
+                ChannelMembership.channel_id == channel.id,
+                ChannelMembership.user_id == target_user_id,
+            )
+        )
         if membership is None:
             raise HTTPException(status_code=404, detail="عضویت در این کانال یافت نشد")
         db.delete(membership)
@@ -604,15 +859,30 @@ def create_app(*, database_url: str | None = None, jwt_secret: str | None = None
         return Response(status_code=204)
 
     @app.get("/api/v1/audit-logs", response_model=list[AuditRead])
-    def list_audit_logs(user: User = Depends(require_admin), db: Session = Depends(get_db), limit: int = 100):
+    def list_audit_logs(
+        user: User = Depends(require_admin), db: Session = Depends(get_db), limit: int = 100
+    ):
         if not 1 <= limit <= 500:
             raise HTTPException(status_code=422, detail="limit باید بین 1 و 500 باشد")
-        rows = db.scalars(select(AuditLog).where(AuditLog.tenant_id == user.tenant_id)
-                          .order_by(AuditLog.id.desc()).limit(limit))
-        return [{"id": row.id, "tenant_id": row.tenant_id, "actor_user_id": row.actor_user_id,
-                 "action": row.action, "resource_type": row.resource_type,
-                 "resource_id": row.resource_id, "outcome": row.outcome,
-                 "created_at": row.created_at.isoformat()} for row in rows]
+        rows = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == user.tenant_id)
+            .order_by(AuditLog.id.desc())
+            .limit(limit)
+        )
+        return [
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "actor_user_id": row.actor_user_id,
+                "action": row.action,
+                "resource_type": row.resource_type,
+                "resource_id": row.resource_id,
+                "outcome": row.outcome,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in rows
+        ]
 
     return app
 
