@@ -1,6 +1,7 @@
 .env
 .venv/
 __pycache__/
+private_media/
 .pytest_cache/
 *.py[cod]
 *.db

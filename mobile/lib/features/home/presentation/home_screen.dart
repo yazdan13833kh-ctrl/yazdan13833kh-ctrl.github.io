@@ -5,6 +5,7 @@ import '../../../core/theme/tactical_theme.dart';
 import '../../admin/presentation/admin_management_screen.dart';
 import '../../admin/presentation/team_lead_teams_screen.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../chat/presentation/chat_screen.dart';
 import '../../radio/presentation/device_management_screen.dart';
 import '../../radio/presentation/radio_simulator_screen.dart';
 import '../../auth/data/auth_repository.dart';
@@ -40,6 +41,16 @@ class HomeScreen extends ConsumerWidget {
               ),
               icon: const Icon(Icons.settings_input_antenna_rounded),
               label: const Text('بازکردن ماکت تعاملی بیسیم'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ChatScreen(currentUser: user),
+                ),
+              ),
+              icon: const Icon(Icons.forum_outlined),
+              label: const Text('پیام‌ها و گفت‌وگوها'),
             ),
             if (user.role == 'owner' ||
                 user.role == 'admin' ||

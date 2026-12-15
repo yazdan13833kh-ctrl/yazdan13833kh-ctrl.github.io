@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from .chat import register_chat_routes
 from .models import (
     AuditLog,
     Base,
@@ -1115,6 +1116,7 @@ def create_app(
             for row in rows
         ]
 
+    register_chat_routes(app, get_db, current_user, audit)
     return app
 
 

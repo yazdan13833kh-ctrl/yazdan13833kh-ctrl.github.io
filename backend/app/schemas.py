@@ -1,4 +1,6 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class OrganizationPatch(BaseModel):
@@ -179,6 +181,77 @@ class DeviceRead(BaseModel):
     model_name: str
     status: str
     is_simulated: bool
+
+
+class ConversationCreate(BaseModel):
+    kind: str
+    member_user_ids: list[int] = Field(min_length=1, max_length=49)
+    title: str | None = Field(default=None, max_length=160)
+
+    @field_validator("kind")
+    @classmethod
+    def validate_kind(cls, value: str) -> str:
+        if value not in ("direct", "group"):
+            raise ValueError("نوع گفت‌وگو باید direct یا group باشد")
+        return value
+
+    @model_validator(mode="after")
+    def validate_members(self):
+        if len(set(self.member_user_ids)) != len(self.member_user_ids):
+            raise ValueError("شناسه اعضا نباید تکراری باشد")
+        if self.kind == "direct" and len(self.member_user_ids) != 1:
+            raise ValueError("گفت‌وگوی خصوصی باید یک عضو دیگر داشته باشد")
+        if self.kind == "group" and len(self.member_user_ids) < 2:
+            raise ValueError("گروه باید دست‌کم دو عضو دیگر داشته باشد")
+        return self
+
+
+class ChatContactRead(BaseModel):
+    id: int
+    display_name: str
+    role: str
+
+
+class ConversationRead(BaseModel):
+    key: str
+    kind: str
+    title: str | None
+    member_user_ids: list[int]
+    member_names: list[str]
+    channel_id: int | None = None
+    channel_name: str | None = None
+    updated_at: str | None = None
+
+
+class MessageCreate(BaseModel):
+    client_message_id: UUID
+    body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def normalize_body(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("متن پیام نمی‌تواند خالی باشد")
+        return value
+
+
+class MessageRead(BaseModel):
+    id: int
+    conversation_id: int | None
+    channel_id: int | None
+    sender_user_id: int
+    sender_display_name: str
+    client_message_id: UUID
+    kind: str
+    body: str | None
+    voice_size_bytes: int | None = None
+    voice_duration_seconds: int | None = None
+    voice_available: bool = False
+    created_at: str
+    expires_at: str | None = None
+    delivered_count: int = 0
+    read_count: int = 0
 
 
 class AuditRead(BaseModel):
