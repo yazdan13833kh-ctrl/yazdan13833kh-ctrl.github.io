@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.exc import IntegrityError
@@ -38,9 +38,11 @@ from .schemas import (
     OrganizationRead,
     RefreshRequest,
     TeamCreate,
+    TeamMemberRead,
     TeamPatch,
     TeamRead,
     TokenResponse,
+    UserCandidateRead,
     UserCreate,
     UserPatch,
     UserRead,
@@ -541,6 +543,92 @@ def create_app(
                 Team.status == "active",
             )
         return list(db.scalars(query.order_by(Team.id)).unique())
+
+    @app.get("/api/v1/teams/{team_id}/members", response_model=list[TeamMemberRead])
+    def list_team_members(
+        team_id: int,
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        team = db.scalar(select(Team).where(Team.id == team_id, Team.tenant_id == user.tenant_id))
+        if team is None:
+            raise HTTPException(status_code=404, detail="تیم در این سازمان یافت نشد")
+        is_member = (
+            db.scalar(
+                select(TeamMembership.id).where(
+                    TeamMembership.team_id == team.id,
+                    TeamMembership.user_id == user.id,
+                    TeamMembership.tenant_id == user.tenant_id,
+                )
+            )
+            is not None
+        )
+        is_admin = user.role in (Role.OWNER.value, Role.ADMIN.value)
+        if not is_admin and (
+            team.status != "active" or not (is_member or can_manage_team(user, team.id, db))
+        ):
+            raise HTTPException(status_code=403, detail="به فهرست اعضای این تیم دسترسی ندارید")
+        rows = db.execute(
+            select(User.id, User.login, User.display_name, User.status, TeamMembership.team_role)
+            .join(TeamMembership, TeamMembership.user_id == User.id)
+            .where(
+                TeamMembership.tenant_id == user.tenant_id,
+                TeamMembership.team_id == team.id,
+                User.tenant_id == user.tenant_id,
+            )
+            .order_by(User.display_name, User.id)
+        )
+        return [
+            TeamMemberRead(
+                user_id=r.id,
+                login=r.login,
+                display_name=r.display_name,
+                status=r.status,
+                team_role=r.team_role,
+            )
+            for r in rows
+        ]
+
+    @app.get("/api/v1/teams/{team_id}/eligible-users", response_model=list[UserCandidateRead])
+    def search_eligible_users(
+        team_id: int,
+        q: str = Query(min_length=2, max_length=120),
+        limit: int = Query(default=50, ge=1, le=100),
+        user: User = Depends(current_user),
+        db: Session = Depends(get_db),
+    ):
+        team = db.scalar(
+            select(Team).where(
+                Team.id == team_id, Team.tenant_id == user.tenant_id, Team.status == "active"
+            )
+        )
+        if team is None:
+            raise HTTPException(status_code=404, detail="تیم فعال در این سازمان یافت نشد")
+        if not can_manage_team(user, team.id, db):
+            raise HTTPException(
+                status_code=403, detail="فقط مدیر یا سرپرست همین تیم می‌تواند اعضا را جست‌وجو کند"
+            )
+        query = q.strip()
+        if len(query) < 2:
+            raise HTTPException(status_code=422, detail="برای جست‌وجو حداقل دو نویسه وارد کنید")
+        pattern = f"%{query}%"
+        results = db.scalars(
+            select(User)
+            .where(
+                User.tenant_id == user.tenant_id,
+                User.status == "active",
+                ~User.id.in_(
+                    select(TeamMembership.user_id).where(
+                        TeamMembership.team_id == team.id,
+                        TeamMembership.tenant_id == user.tenant_id,
+                    )
+                ),
+                (User.login.ilike(pattern) | User.display_name.ilike(pattern)),
+            )
+            .order_by(User.display_name, User.id)
+            .limit(limit)
+        )
+        return list(results)
 
     @app.post("/api/v1/teams/{team_id}/members", status_code=204)
     def add_team_member(

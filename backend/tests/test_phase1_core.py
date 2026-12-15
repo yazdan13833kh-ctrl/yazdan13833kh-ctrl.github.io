@@ -280,6 +280,14 @@ def test_team_lead_can_manage_only_assigned_team_members(seeded):
             headers=headers,
         )
         assert escalation.status_code == 422
+        roster = client.get(f"/api/v1/teams/{team_id}/members", headers=headers)
+        assert roster.status_code == 200
+        assert {member["user_id"] for member in roster.json()} == {operator_id, target_id}
+        candidates = client.get(
+            f"/api/v1/teams/{team_id}/eligible-users", params={"q": "admin"}, headers=headers
+        )
+        assert candidates.status_code == 200
+        assert all("password_hash" not in candidate for candidate in candidates.json())
 
 
 def test_catalog_crud_and_soft_disable_is_scoped(seeded):

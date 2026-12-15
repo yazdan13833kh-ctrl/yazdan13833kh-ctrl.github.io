@@ -107,6 +107,21 @@ class ChannelPatch(BaseModel):
     status: str | None = None
 
 
+class UserCandidateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    login: str
+    display_name: str
+
+
+class TeamMemberRead(BaseModel):
+    user_id: int
+    login: str
+    display_name: str
+    status: str
+    team_role: str
+
+
 class TeamRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
