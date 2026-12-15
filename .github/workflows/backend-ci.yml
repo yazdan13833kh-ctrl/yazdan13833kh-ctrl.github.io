@@ -39,3 +39,22 @@ jobs:
           alembic upgrade head
           alembic downgrade base
           alembic upgrade head
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+          cache: true
+      - name: Resolve Flutter dependencies
+        run: flutter pub get
+      - name: Analyze Dart/Flutter sources
+        run: flutter analyze
+      - name: Run widget and repository tests
+        run: flutter test
