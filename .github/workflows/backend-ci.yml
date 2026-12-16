@@ -69,9 +69,16 @@ jobs:
         run: |
           set -euo pipefail
           cleanup() {
+            status=$?
+            if [[ "$status" -ne 0 ]]; then
+              echo 'Compose smoke test failed; collecting container status and logs.'
+              docker compose ps --all || true
+              docker compose logs --no-color --tail=200 || true
+            fi
             docker compose down --volumes --remove-orphans || true
             rm -f .env backup-passphrase.key
             rm -rf backups
+            return "$status"
           }
           trap cleanup EXIT
           docker compose up -d --build --wait --wait-timeout 120 api
@@ -189,7 +196,7 @@ jobs:
         env:
           OPERATIONS_INTEGRATION_TESTS: "1"
         run: |
-          redis-cli -h localhost -n 15 FLUSHDB
+          # GitHub gives every job a fresh Redis service container/database.
           pytest -q tests/test_production_readiness.py
       - name: Exercise encrypted backup and destructive restore against PostgreSQL
         run: |

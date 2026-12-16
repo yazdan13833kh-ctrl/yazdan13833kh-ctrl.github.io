@@ -62,8 +62,8 @@ docker compose run --rm --no-deps api python /app/scripts/purge_expired_voice.py
 
 - `ruff format --check` و `ruff check` برای backend موفق؛ تست‌ها: **۴۲ موفق، ۱ مورد skip شده**. تنها هشدار تست، deprecation مربوط به `starlette.testclient` و `httpx` است.
 - YAML مربوط به Compose و GitHub Actions parse شده و syntax اسکریپت‌های shell و کدهای embedded در workflow بررسی شده است؛ `git diff --check` نیز موفق است.
-- Docker/Compose در محیط توسعه موجود نیست؛ بنابراین image build، `docker compose config`, اجرای PostgreSQL/Redis، smoke test و backup/restore drill هنوز اجرا نشده‌اند. تعریف این آزمون‌ها در CI، به معنی اجرای موفق آن‌ها نیست.
-- این شاخه هنوز commit، push یا merge نشده و هیچ استقرار واقعی انجام نشده است. این فاز برای بازبینی کاربر آماده است؛ برای تکمیل آزمون end-to-end باید CI روی remote یا میزبان دارای Docker اجرا و نتیجه بررسی شود.
+- Docker/Compose در محیط توسعه موجود نیست؛ آزمون‌های واقعی از GitHub Actions استفاده شدند. اجرای شمارهٔ ۵ روی commit `1e54177`: job بک‌اند موفق شد؛ smoke test مربوط به Compose و آزمون عملیات/بازیابی ناموفق شدند؛ تحلیل Flutter نیز خطا داد. اصلاح خطای شناخته‌شدهٔ نبود `redis-cli` آغاز شده و تشخیص دو خطای دیگر به logهای کامل job نیاز دارد.
+- این شاخه commit و push شده است، اما merge یا استقرار واقعی انجام نشده. فاز ۱۱ هنوز نهایی نیست؛ باید آزمون‌های ناموفق اصلاح و workflow دوباره اجرا شود.
 
 ## موارد خارج از پیکربندی تک‌سروری
 
