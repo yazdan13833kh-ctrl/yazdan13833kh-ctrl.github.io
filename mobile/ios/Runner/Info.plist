@@ -56,7 +56,11 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>فقط در شیفت فعال و با شروع آگاهانهٔ شما، موقعیت برای اعضای تیم و سرپرست آن فرستاده می‌شود.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>برای ضبط پیام صوتی فقط پس از فشردن دکمه و با تأیید شما از میکروفن استفاده می‌شود.</string>
+	<string>برای پیام صوتی با درخواست شما و برای ارسال زندهٔ صدا هنگام تماس انتخابی استفاده می‌شود؛ صدا ضبط یا ذخیره نمی‌شود.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

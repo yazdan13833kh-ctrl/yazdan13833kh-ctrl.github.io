@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../../core/network/retry_policy.dart';
 import '../../../core/theme/tactical_theme.dart';
 import '../../auth/data/auth_repository.dart';
 import '../data/chat_repository.dart';
@@ -305,7 +307,8 @@ class ChatThreadScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatThreadScreen> createState() => _ChatThreadScreenState();
 }
 
-class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
+class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen>
+    with WidgetsBindingObserver {
   final _text = TextEditingController();
   final _recorder = AudioRecorder();
   final _player = AudioPlayer();
@@ -314,6 +317,9 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
   String? _downloadedPlaybackPath;
   Timer? _pollTimer;
   Timer? _recordTimer;
+  int _refreshFailures = 0;
+  bool _refreshing = false;
+  bool _isForeground = true;
   DateTime? _recordStartedAt;
   bool _loading = true;
   bool _sending = false;
@@ -331,17 +337,38 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _playerStateSubscription = _player.playerStateStream.listen((state) {
       if (state.processingState == ProcessingState.completed) {
         _deleteDownloadedPlayback();
       }
     });
-    _refresh();
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) => _refresh());
+    unawaited(_refresh());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _isForeground = true;
+      unawaited(_refresh());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _isForeground = false;
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
+  void _scheduleNextRefresh(Duration delay) {
+    _pollTimer?.cancel();
+    if (!_isForeground || !mounted) return;
+    _pollTimer = Timer(delay, () => unawaited(_refresh()));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _recordTimer?.cancel();
     _playerStateSubscription?.cancel();
@@ -354,6 +381,9 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
   }
 
   Future<void> _refresh() async {
+    if (!mounted || !_isForeground || _refreshing) return;
+    _pollTimer?.cancel();
+    _refreshing = true;
     try {
       await _repository.syncOutbox(widget.conversation.key);
       final serverMessages = await _repository.messages(
@@ -379,12 +409,21 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
           await _repository.markRead(message.id);
         }
       }
+      _refreshFailures = 0;
+      _scheduleNextRefresh(const Duration(seconds: 6));
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = 'اتصال برقرار نیست؛ پیام‌های صف‌شده روی گوشی می‌مانند.';
       });
+      _refreshFailures++;
+      final jitter = 0.8 + Random().nextDouble() * 0.4;
+      _scheduleNextRefresh(
+        exponentialRetryDelay(_refreshFailures, jitterFactor: jitter),
+      );
+    } finally {
+      _refreshing = false;
     }
   }
 

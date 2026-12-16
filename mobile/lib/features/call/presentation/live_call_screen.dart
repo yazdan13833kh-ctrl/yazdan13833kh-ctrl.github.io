@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/network/retry_policy.dart';
 import '../../../core/theme/tactical_theme.dart';
+import '../data/call_foreground_service.dart';
 import '../data/call_repository.dart';
 
 class LiveCallScreen extends ConsumerStatefulWidget {
@@ -35,6 +38,8 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
   int? _floorHolderUserId;
   bool _connecting = true;
   bool _connected = false;
+  bool _reconnecting = false;
+  bool _backgroundServiceWarning = false;
   bool _muted = false;
   bool _floorGranted = false;
   bool _requestingFloor = false;
@@ -56,10 +61,14 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
     _listener
       ..on<ParticipantConnectedEvent>((_) => _updateRemoteCount())
       ..on<ParticipantDisconnectedEvent>((_) => _updateRemoteCount())
+      ..on<RoomReconnectingEvent>((_) => _onRoomReconnecting())
+      ..on<RoomResumingEvent>((_) => _onRoomReconnecting())
+      ..on<RoomReconnectedEvent>((_) => _onRoomReconnected())
       ..on<RoomDisconnectedEvent>((_) {
         if (mounted && !_ending) {
           setState(() {
             _connected = false;
+            _reconnecting = false;
             _muted = true;
           });
         }
@@ -74,6 +83,7 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
     _callStateTimer?.cancel();
     unawaited(_listener.dispose());
     unawaited(_room.dispose());
+    unawaited(CallForegroundService.stop());
     super.dispose();
   }
 
@@ -90,40 +100,102 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
       _callStateTimer = null;
       if (_isPtt) {
         unawaited(_releasePtt());
-      } else if (_connected && !_muted) {
-        unawaited(_muteForBackground());
       }
     }
   }
 
   Future<void> _connect() async {
+    Object? lastError;
+    var connected = false;
     try {
-      await _room.connect(
-        widget.token.serverUrl,
-        widget.token.participantToken,
-        connectOptions: const ConnectOptions(autoSubscribe: true),
-      );
+      if (!_isPtt) {
+        var notificationsAllowed = false;
+        try {
+          notificationsAllowed =
+              await CallForegroundService.requestNotificationPermission();
+        } catch (_) {
+          // The call can still be used in the foreground if notification access fails.
+        }
+        if (mounted && !notificationsAllowed) {
+          setState(() => _backgroundServiceWarning = true);
+        }
+      }
+
+      for (var attempt = 1; attempt <= 4; attempt++) {
+        if (!mounted || _ending) return;
+        try {
+          await _room.connect(
+            widget.token.serverUrl,
+            widget.token.participantToken,
+            connectOptions: const ConnectOptions(autoSubscribe: true),
+          );
+          connected = true;
+          break;
+        } catch (error) {
+          lastError = error;
+          try {
+            await _room.disconnect();
+          } catch (_) {}
+          if (attempt < 4) {
+            final jitter = 0.8 + Random().nextDouble() * 0.4;
+            await Future<void>.delayed(
+              exponentialRetryDelay(attempt, jitterFactor: jitter),
+            );
+          }
+        }
+      }
+      if (!connected) {
+        throw lastError ?? StateError('Could not connect to the media server.');
+      }
       if (!mounted) return;
       setState(() {
         _connected = true;
+        _reconnecting = false;
         _connecting = false;
         _remoteCount = _room.remoteParticipants.length;
       });
-      if (_isPtt) _startCallStateTimer();
-      if (!_isPtt) {
+      if (_isPtt) {
+        _startCallStateTimer();
+      } else {
         await _room.localParticipant?.setMicrophoneEnabled(true);
+        try {
+          await CallForegroundService.start();
+        } catch (_) {
+          if (mounted) setState(() => _backgroundServiceWarning = true);
+        }
       }
     } catch (error) {
       try {
         await _room.disconnect();
       } catch (_) {}
+      await CallForegroundService.stop();
       if (!mounted) return;
       setState(() {
         _connecting = false;
         _connected = false;
+        _reconnecting = false;
         _error = _friendlyError(error);
       });
     }
+  }
+
+  void _onRoomReconnecting() {
+    if (!mounted || _ending) return;
+    setState(() {
+      _reconnecting = true;
+      _connected = false;
+    });
+    if (_isPtt) unawaited(_releasePtt());
+  }
+
+  void _onRoomReconnected() {
+    if (!mounted || _ending) return;
+    setState(() {
+      _reconnecting = false;
+      _connected = true;
+      _remoteCount = _room.remoteParticipants.length;
+      _error = null;
+    });
   }
 
   void _updateRemoteCount() {
@@ -147,15 +219,6 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
     }
   }
 
-  Future<void> _muteForBackground() async {
-    try {
-      await _room.localParticipant?.setMicrophoneEnabled(false);
-      if (mounted) setState(() => _muted = true);
-    } catch (_) {
-      // Local audio will still be stopped when the call screen closes.
-    }
-  }
-
   Future<void> _toggleMute() async {
     if (!_connected || _ending || _isPtt) return;
     final nextMuted = !_muted;
@@ -168,7 +231,12 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
   }
 
   Future<void> _pressPtt() async {
-    if (!_isPtt || !_connected || _ending || _pttHeld || _requestingFloor) {
+    if (!_isPtt ||
+        !_connected ||
+        _reconnecting ||
+        _ending ||
+        _pttHeld ||
+        _requestingFloor) {
       return;
     }
     final version = ++_gestureVersion;
@@ -252,6 +320,7 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
     try {
       await _room.disconnect();
     } catch (_) {}
+    await CallForegroundService.stop();
     if (!mounted) return;
     Navigator.of(context).pop();
   }
@@ -331,16 +400,26 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
                 Text(
                   _connecting
                       ? 'در حال اتصال به سرور رسانه...'
+                      : _reconnecting
+                      ? 'اتصال ناپایدار است؛ تلاش برای اتصال مجدد...'
                       : _connected
                       ? 'متصل · $_remoteCount شرکت‌کنندهٔ دیگر'
                       : 'اتصال برقرار نیست',
                   style: TextStyle(
                     color: _connected
                         ? TacticalColors.success
+                        : _reconnecting
+                        ? TacticalColors.warning
                         : TacticalColors.secondaryText,
                     fontSize: 12,
                   ),
                 ),
+                if (_backgroundServiceWarning) ...[
+                  const SizedBox(height: 10),
+                  _messageCard(
+                    'اعلان تماس فعال نشد. تماس در پیش‌زمینه ادامه دارد؛ برای پایداری پس‌زمینه، اعلان‌های برنامه را مجاز کنید.',
+                  ),
+                ],
                 if (_isPtt) ...[
                   const SizedBox(height: 7),
                   Text(
@@ -472,7 +551,7 @@ class _LiveCallScreenState extends ConsumerState<LiveCallScreen>
                   ),
                 const SizedBox(height: 11),
                 const Text(
-                  'تماس ضبط نمی‌شود. هنگام رفتن برنامه به پس‌زمینه، میکروفن خاموش می‌شود.',
+                  'تماس ضبط نمی‌شود. در حالت PTT با رفتن برنامه به پس‌زمینه نوبت آزاد می‌شود؛ تماس Duplex با مجوزهای سیستم ادامه می‌یابد.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 10,
