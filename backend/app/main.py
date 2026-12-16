@@ -16,6 +16,7 @@ from sqlalchemy.pool import StaticPool
 
 from .calls import register_call_routes
 from .chat import register_chat_routes
+from .device_imports import register_device_import_routes
 from .locations import register_location_routes
 from .models import (
     AuditLog,
@@ -1127,6 +1128,7 @@ def create_app(
     register_chat_routes(app, get_db, current_user, audit)
     register_location_routes(app, get_db, current_user, audit)
     register_call_routes(app, get_db, current_user, audit)
+    register_device_import_routes(app, get_db, current_user, can_manage_team, audit)
     return app
 
 

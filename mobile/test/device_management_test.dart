@@ -26,6 +26,27 @@ class FakeDeviceRepository implements DeviceRepository {
       .toList();
 
   @override
+  Future<DeviceImportReport> previewImport({
+    required String fileName,
+    required List<int> bytes,
+  }) async => const DeviceImportReport(
+    rows: [],
+    totalRows: 0,
+    validRows: 0,
+    errorRows: 0,
+  );
+
+  @override
+  Future<DeviceImportReport> commitImport(List<DeviceImportRow> rows) async =>
+      DeviceImportReport(
+        rows: rows,
+        totalRows: rows.length,
+        validRows: rows.length,
+        errorRows: 0,
+        importedRows: rows.length,
+      );
+
+  @override
   Future<DeviceRecord> create({
     required String deviceCode,
     required String displayName,

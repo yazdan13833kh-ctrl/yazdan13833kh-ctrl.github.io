@@ -184,6 +184,41 @@ class DeviceRead(BaseModel):
     is_simulated: bool
 
 
+class DeviceImportRowInput(BaseModel):
+    source_row: int = Field(ge=2, le=1001)
+    device_code: str = Field(default="", max_length=10000)
+    display_name: str = Field(default="", max_length=10000)
+    model_name: str | None = Field(default=None, max_length=10000)
+    team_id: int | str | None = None
+
+
+class DeviceImportRowRead(BaseModel):
+    source_row: int
+    device_code: str
+    display_name: str
+    model_name: str
+    team_id: int | None
+    errors: list[str] = Field(default_factory=list)
+    device_id: int | None = None
+
+
+class DeviceImportPreviewRead(BaseModel):
+    total_rows: int
+    valid_rows: int
+    error_rows: int
+    rows: list[DeviceImportRowRead]
+
+
+class DeviceImportCommitRequest(BaseModel):
+    rows: list[DeviceImportRowInput] = Field(min_length=1, max_length=1000)
+
+
+class DeviceImportResultRead(BaseModel):
+    imported_rows: int
+    error_rows: int
+    rows: list[DeviceImportRowRead]
+
+
 class CallCreate(BaseModel):
     team_id: int = Field(gt=0)
     participant_user_ids: list[int] = Field(min_length=1, max_length=24)
