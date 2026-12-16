@@ -40,6 +40,87 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
+  operations-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: team_rasad_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d team_rasad_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      JWT_SECRET: ci-only-secret-that-is-not-used-in-production
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/team_rasad_ci
+      RATE_LIMIT_STORAGE_URI: redis://localhost:6379/15
+      PGPASSWORD: postgres
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPORT: "5432"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Upgrade, downgrade and re-upgrade PostgreSQL schema
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+      - name: Test production readiness and shared Redis limits
+        env:
+          OPERATIONS_INTEGRATION_TESTS: "1"
+        run: |
+          redis-cli -h localhost -n 15 FLUSHDB
+          pytest -q tests/test_production_readiness.py
+      - name: Exercise encrypted backup and destructive restore against PostgreSQL
+        run: |
+          set -euo pipefail
+          psql "postgresql://postgres:postgres@localhost:5432/team_rasad_ci" \
+            -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO organizations (code, name, status, created_at) VALUES ('backup-smoke', 'Backup smoke test', 'active', now())"
+          createdb team_rasad_restore_ci
+          key_file="${RUNNER_TEMP}/team-rasad-backup-test.key"
+          backup_dir="${RUNNER_TEMP}/team-rasad-backups"
+          printf '%s\n' 'ci-only-backup-passphrase' > "$key_file"
+          chmod 600 "$key_file"
+          DATABASE_URL="$DATABASE_URL" BACKUP_DIR="$backup_dir" \
+            BACKUP_PASSPHRASE_FILE="$key_file" ./scripts/backup_postgres.sh
+          archive=$(find "$backup_dir" -maxdepth 1 -name '*.dump.gpg' -print -quit)
+          test -n "$archive"
+          DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/team_rasad_restore_ci" \
+            BACKUP_ARCHIVE="$archive" BACKUP_PASSPHRASE_FILE="$key_file" \
+            ALLOW_DESTRUCTIVE_RESTORE=yes ./scripts/restore_postgres.sh
+          restored=$(psql "postgresql://postgres:postgres@localhost:5432/team_rasad_restore_ci" \
+            -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM organizations WHERE code = 'backup-smoke'")
+          test "$restored" = "1"
+          rm -f "$key_file"
+          dropdb team_rasad_restore_ci
+
   mobile:
     runs-on: ubuntu-latest
     defaults:

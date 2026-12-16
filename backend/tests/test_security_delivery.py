@@ -25,6 +25,15 @@ def test_readiness_checks_database_and_liveness_stays_lightweight():
     app.state.engine.dispose()
 
 
+def test_readiness_returns_503_when_rate_limit_storage_is_unhealthy(monkeypatch):
+    app = _app()
+    monkeypatch.setattr(app.state, "rate_limit_storage_check", lambda: False)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/health/ready").status_code == 503
+    app.state.engine.dispose()
+
+
 def test_cors_requires_an_explicit_allowed_origin(monkeypatch):
     monkeypatch.setenv("CORS_ALLOW_ORIGINS", "https://console.example.test")
     app = _app()
@@ -84,8 +93,13 @@ def test_production_requires_postgres_and_shared_rate_limit_storage(monkeypatch)
     with pytest.raises(RuntimeError, match="PostgreSQL"):
         _app()
 
+    postgres_url = "postgresql+psycopg://user:pass@127.0.0.1/test"
     with pytest.raises(RuntimeError, match="shared Redis"):
-        _app("postgresql+psycopg://user:pass@127.0.0.1/test")
+        _app(postgres_url)
+
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "memcached://127.0.0.1:11211")
+    with pytest.raises(RuntimeError, match="shared Redis"):
+        _app(postgres_url)
 
 
 def test_wildcard_cors_configuration_is_rejected(monkeypatch):

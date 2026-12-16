@@ -150,7 +150,7 @@ def create_app(
     if app_environment == "production":
         if not db_url.startswith(("postgresql://", "postgresql+psycopg://")):
             raise RuntimeError("Production must use PostgreSQL; SQLite is development-only")
-        if rate_limit_storage.startswith("memory://"):
+        if not rate_limit_storage.startswith(("redis://", "rediss://")):
             raise RuntimeError("Production rate limiting requires shared Redis storage")
     _trusted_proxy_networks()  # Fail fast on invalid CIDR configuration.
     engine = _engine(db_url)
@@ -176,6 +176,7 @@ def create_app(
     )
     app.state.limiter = limiter
     app.state.rate_limit_storage_uri = rate_limit_storage
+    app.state.rate_limit_storage_check = limiter._storage.check
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)
     app.state.engine = engine
@@ -306,8 +307,10 @@ def create_app(
         try:
             with request.app.state.engine.connect() as connection:
                 connection.execute(text("SELECT 1"))
+            if not request.app.state.rate_limit_storage_check():
+                raise RuntimeError("Rate limit storage is unavailable")
         except Exception as exc:
-            raise HTTPException(status_code=503, detail="سرویس پایگاه داده آماده نیست") from exc
+            raise HTTPException(status_code=503, detail="سرویس‌های وابسته آماده نیستند") from exc
         return {"status": "ready"}
 
     def issue_tokens(
