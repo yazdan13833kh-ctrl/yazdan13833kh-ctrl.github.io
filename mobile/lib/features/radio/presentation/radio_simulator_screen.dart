@@ -7,6 +7,7 @@ import '../../admin/presentation/team_lead_teams_screen.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../chat/presentation/chat_screen.dart';
+import '../../call/presentation/call_management_screen.dart';
 import '../../location/presentation/team_location_screen.dart';
 import 'device_management_screen.dart';
 
@@ -114,6 +115,15 @@ class _RadioSimulatorScreenState extends ConsumerState<RadioSimulatorScreen> {
                       onTap: (drawerContext) => _openRoute(
                         drawerContext,
                         ChatScreen(currentUser: user),
+                      ),
+                    ),
+                  if (user != null && user.role != 'viewer')
+                    _drawerItem(
+                      icon: Icons.call_outlined,
+                      title: 'تماس صوتی تیم',
+                      onTap: (drawerContext) => _openRoute(
+                        drawerContext,
+                        CallManagementScreen(currentUser: user),
                       ),
                     ),
                   if (user != null &&

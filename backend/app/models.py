@@ -317,6 +317,61 @@ class LocationPoint(Base):
     )
 
 
+class CallSession(Base):
+    __tablename__ = "call_sessions"
+    __table_args__ = (
+        CheckConstraint("kind IN ('direct', 'group')", name="ck_call_kind"),
+        CheckConstraint("mode IN ('duplex', 'ptt')", name="ck_call_mode"),
+        CheckConstraint("status IN ('ringing', 'active', 'ended')", name="ck_call_status"),
+        UniqueConstraint("room_name", name="uq_call_room_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), index=True)
+    room_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="ringing", nullable=False, index=True)
+    created_by_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    floor_holder_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    floor_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CallParticipant(Base):
+    __tablename__ = "call_participants"
+    __table_args__ = (
+        UniqueConstraint("call_session_id", "user_id", name="uq_call_participant_user"),
+        CheckConstraint("state IN ('invited', 'joined', 'left')", name="ck_call_participant_state"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    call_session_id: Mapped[int] = mapped_column(
+        ForeignKey("call_sessions.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    state: Mapped[str] = mapped_column(String(16), default="invited", nullable=False)
+    invited_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class RefreshSession(Base):
     __tablename__ = "refresh_sessions"
     __table_args__ = (UniqueConstraint("token_hash", name="uq_refresh_token_hash"),)

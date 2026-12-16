@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from .calls import register_call_routes
 from .chat import register_chat_routes
 from .locations import register_location_routes
 from .models import (
@@ -92,6 +93,9 @@ def create_app(
     jwt_issuer: str | None = None,
     access_token_minutes: int | None = None,
     refresh_token_days: int | None = None,
+    livekit_url: str | None = None,
+    livekit_api_key: str | None = None,
+    livekit_api_secret: str | None = None,
     create_schema: bool = False,
 ) -> FastAPI:
     secret = jwt_secret or os.getenv("JWT_SECRET")
@@ -113,6 +117,9 @@ def create_app(
     app.state.jwt_issuer = issuer
     app.state.access_token_minutes = token_minutes
     app.state.refresh_token_days = refresh_days
+    app.state.livekit_url = livekit_url or os.getenv("LIVEKIT_URL")
+    app.state.livekit_api_key = livekit_api_key or os.getenv("LIVEKIT_API_KEY")
+    app.state.livekit_api_secret = livekit_api_secret or os.getenv("LIVEKIT_API_SECRET")
 
     def get_db(request: Request) -> Generator[Session, None, None]:
         db = request.app.state.session_factory()
@@ -1119,6 +1126,7 @@ def create_app(
 
     register_chat_routes(app, get_db, current_user, audit)
     register_location_routes(app, get_db, current_user, audit)
+    register_call_routes(app, get_db, current_user, audit)
     return app
 
 

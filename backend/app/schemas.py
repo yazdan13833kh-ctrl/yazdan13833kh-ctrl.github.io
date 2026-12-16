@@ -184,6 +184,64 @@ class DeviceRead(BaseModel):
     is_simulated: bool
 
 
+class CallCreate(BaseModel):
+    team_id: int = Field(gt=0)
+    participant_user_ids: list[int] = Field(min_length=1, max_length=24)
+    mode: str
+
+    @field_validator("mode")
+    @classmethod
+    def validate_mode(cls, value: str) -> str:
+        if value not in ("duplex", "ptt"):
+            raise ValueError("حالت تماس باید duplex یا ptt باشد")
+        return value
+
+    @field_validator("participant_user_ids")
+    @classmethod
+    def validate_participants(cls, value: list[int]) -> list[int]:
+        if any(user_id <= 0 for user_id in value):
+            raise ValueError("شناسهٔ شرکت‌کننده باید مثبت باشد")
+        if len(set(value)) != len(value):
+            raise ValueError("فهرست شرکت‌کنندگان نباید شناسهٔ تکراری داشته باشد")
+        return value
+
+
+class CallParticipantRead(BaseModel):
+    user_id: int
+    display_name: str
+    state: str
+
+
+class CallRead(BaseModel):
+    id: int
+    team_id: int
+    kind: str
+    mode: str
+    status: str
+    created_by_user_id: int
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
+    floor_holder_user_id: int | None
+    floor_lease_until: datetime | None
+    participants: list[CallParticipantRead]
+
+
+class CallJoinTokenRead(BaseModel):
+    call_id: int
+    server_url: str
+    participant_token: str
+    mode: str
+    can_publish: bool
+    token_expires_in_seconds: int
+
+
+class CallFloorRead(BaseModel):
+    call_id: int
+    holder_user_id: int | None
+    lease_expires_at: datetime | None
+
+
 class LocationShiftCreate(BaseModel):
     team_id: int = Field(gt=0)
     consent: bool
