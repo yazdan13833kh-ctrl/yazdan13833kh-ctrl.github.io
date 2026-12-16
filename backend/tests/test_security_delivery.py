@@ -1,8 +1,11 @@
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from app.main import _rate_limit_key, create_app
+from app.security import create_access_token
 
 SECRET = "test-only-secret-at-least-32-bytes-long"
 
@@ -130,3 +133,23 @@ def test_forwarded_address_is_trusted_only_from_configured_proxy(monkeypatch):
 
     monkeypatch.setenv("RATE_LIMIT_TRUSTED_PROXIES", "127.0.0.1/32")
     assert _rate_limit_key(_request("127.0.0.1", "198.51.100.7, 10.0.0.2")) == "198.51.100.7"
+
+
+def test_authenticated_rate_limit_keys_are_per_user_behind_shared_nat():
+    app = SimpleNamespace(state=SimpleNamespace(jwt_secret=SECRET, jwt_issuer="team-rasad-api"))
+
+    def request_for(user_id: int) -> Request:
+        token = create_access_token(
+            user_id=user_id,
+            tenant_id=7,
+            secret=SECRET,
+            issuer="team-rasad-api",
+            minutes=5,
+        )
+        scope = _request("203.0.113.9", "").scope
+        scope["app"] = app
+        scope["headers"] = [(b"authorization", f"Bearer {token}".encode())]
+        return Request(scope)
+
+    assert _rate_limit_key(request_for(41)) == "user:7:41"
+    assert _rate_limit_key(request_for(42)) == "user:7:42"

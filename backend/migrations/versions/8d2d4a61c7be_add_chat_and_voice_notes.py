@@ -46,9 +46,18 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("conversation_id", "user_id", name="uq_conversation_member"),
     )
-    op.create_index("ix_conversation_members_tenant_id", "conversation_members", ["tenant_id"], unique=False)
-    op.create_index("ix_conversation_members_conversation_id", "conversation_members", ["conversation_id"], unique=False)
-    op.create_index("ix_conversation_members_user_id", "conversation_members", ["user_id"], unique=False)
+    op.create_index(
+        "ix_conversation_members_tenant_id", "conversation_members", ["tenant_id"], unique=False
+    )
+    op.create_index(
+        "ix_conversation_members_conversation_id",
+        "conversation_members",
+        ["conversation_id"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_conversation_members_user_id", "conversation_members", ["user_id"], unique=False
+    )
 
     op.create_table(
         "messages",
@@ -77,9 +86,18 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["sender_user_id"], ["users.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["tenant_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("tenant_id", "sender_user_id", "client_message_id", name="uq_message_idempotency"),
+        sa.UniqueConstraint(
+            "tenant_id", "sender_user_id", "client_message_id", name="uq_message_idempotency"
+        ),
     )
-    for column in ("tenant_id", "conversation_id", "channel_id", "sender_user_id", "created_at", "expires_at"):
+    for column in (
+        "tenant_id",
+        "conversation_id",
+        "channel_id",
+        "sender_user_id",
+        "created_at",
+        "expires_at",
+    ):
         op.create_index(f"ix_messages_{column}", "messages", [column], unique=False)
 
     op.create_table(
@@ -104,7 +122,14 @@ def downgrade() -> None:
     for column in ("user_id", "message_id", "tenant_id"):
         op.drop_index(f"ix_message_receipts_{column}", table_name="message_receipts")
     op.drop_table("message_receipts")
-    for column in ("expires_at", "created_at", "sender_user_id", "channel_id", "conversation_id", "tenant_id"):
+    for column in (
+        "expires_at",
+        "created_at",
+        "sender_user_id",
+        "channel_id",
+        "conversation_id",
+        "tenant_id",
+    ):
         op.drop_index(f"ix_messages_{column}", table_name="messages")
     op.drop_table("messages")
     for column in ("user_id", "conversation_id", "tenant_id"):

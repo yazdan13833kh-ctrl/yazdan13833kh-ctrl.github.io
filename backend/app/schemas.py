@@ -1,7 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 
 class OrganizationPatch(BaseModel):
@@ -69,6 +76,39 @@ class UserRead(BaseModel):
     display_name: str
     role: str
     status: str
+    last_seen_at: datetime | None = None
+
+    @field_serializer("last_seen_at")
+    def serialize_last_seen_at(self, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
+class AdminOverviewRead(BaseModel):
+    tenant_id: int
+    generated_at: datetime
+    users_total: int
+    users_active: int
+    users_disabled: int
+    users_online: int
+    teams_active: int
+    zones_active: int
+    channels_active: int
+    devices_total: int
+    devices_simulated: int
+    active_calls: int
+    last_activity_at: datetime | None = None
+
+    @field_serializer("generated_at", "last_activity_at")
+    def serialize_utc_datetime(self, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class NamedCreate(BaseModel):

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,13 +21,14 @@ class AdminManagementScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isOwner = role == 'owner';
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('مدیریت سازمان'),
           bottom: const TabBar(
             isScrollable: true,
             tabs: [
+              Tab(text: 'نمای کلی'),
               Tab(text: 'کاربران'),
               Tab(text: 'تیم‌ها'),
               Tab(text: 'زون‌ها'),
@@ -35,6 +38,7 @@ class AdminManagementScreen extends StatelessWidget {
         ),
         body: TabBarView(
           children: [
+            const _OverviewTab(),
             _UsersTab(currentUserId: userId, isOwner: isOwner),
             const _TeamsTab(),
             const _ZonesTab(),
@@ -46,13 +50,260 @@ class AdminManagementScreen extends StatelessWidget {
   }
 }
 
-class _UsersTab extends ConsumerWidget {
+class _OverviewTab extends ConsumerStatefulWidget {
+  const _OverviewTab();
+
+  @override
+  ConsumerState<_OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends ConsumerState<_OverviewTab> {
+  Timer? _refreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) ref.invalidate(adminOverviewProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await ref.refresh(adminOverviewProvider.future);
+    } catch (_) {
+      // The provider renders the error state and offers an explicit retry.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ref
+        .watch(adminOverviewProvider)
+        .when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => _LoadError(onRetry: _refresh),
+          data: (overview) => RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 16, 28),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'نمای کلی سازمان',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'به‌روزرسانی',
+                      onPressed: _refresh,
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: TacticalColors.success.withValues(alpha: 0.09),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: TacticalColors.success.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.check_circle_outline_rounded,
+                          color: TacticalColors.success),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text('اتصال API و پایگاه داده برقرار است'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'آخرین به‌روزرسانی: ${_formatAdminTime(overview.generatedAt)}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: TacticalColors.secondaryText,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cardWidth = (constraints.maxWidth - 12) / 2;
+                    return Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.wifi_rounded,
+                          label: 'کاربران آنلاین',
+                          value: overview.usersOnline,
+                          accent: TacticalColors.success,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.people_alt_outlined,
+                          label: 'کاربران فعال',
+                          value: overview.usersActive,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.person_off_outlined,
+                          label: 'حساب غیرفعال',
+                          value: overview.usersDisabled,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.groups_2_outlined,
+                          label: 'تیم‌های فعال',
+                          value: overview.teamsActive,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.hub_outlined,
+                          label: 'زون‌های فعال',
+                          value: overview.zonesActive,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.forum_outlined,
+                          label: 'کانال‌های فعال',
+                          value: overview.channelsActive,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.devices_other_outlined,
+                          label: 'دستگاه‌های ثبت‌شده',
+                          value: overview.devicesTotal,
+                        ),
+                        _OverviewMetric(
+                          width: cardWidth,
+                          icon: Icons.call_outlined,
+                          label: 'تماس‌های جاری',
+                          value: overview.activeCalls,
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: const Text('وضعیت داده‌ها'),
+                    subtitle: Text(
+                      '${overview.usersTotal} حساب • '
+                      '${overview.devicesSimulated} دستگاه شبیه‌سازی‌شده • '
+                      'حضور آنلاین بر اساس heartbeat در ۹۰ ثانیهٔ اخیر',
+                    ),
+                  ),
+                ),
+                if (overview.lastActivityAt != null)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(top: 8, start: 4),
+                    child: Text(
+                      'آخرین رویداد مدیریتی: '
+                      '${_formatAdminTime(overview.lastActivityAt!)}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: TacticalColors.secondaryText,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+  }
+}
+
+class _OverviewMetric extends StatelessWidget {
+  const _OverviewMetric({
+    required this.width,
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.accent = TacticalColors.orange,
+  });
+
+  final double width;
+  final IconData icon;
+  final String label;
+  final int value;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: accent),
+              const SizedBox(height: 12),
+              Text('$value', style: Theme.of(context).textTheme.headlineSmall),
+              const SizedBox(height: 4),
+              Text(label, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _formatAdminTime(DateTime value) {
+  final local = value.toLocal();
+  final month = local.month.toString().padLeft(2, '0');
+  final day = local.day.toString().padLeft(2, '0');
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '${local.year}/$month/$day  $hour:$minute';
+}
+
+class _UsersTab extends ConsumerStatefulWidget {
   const _UsersTab({required this.currentUserId, required this.isOwner});
   final int currentUserId;
   final bool isOwner;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_UsersTab> createState() => _UsersTabState();
+}
+
+class _UsersTabState extends ConsumerState<_UsersTab> {
+  Timer? _refreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) ref.invalidate(usersProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return ref
         .watch(usersProvider)
         .when(
@@ -70,9 +321,12 @@ class _UsersTab extends ConsumerWidget {
                   onAdd: () async {
                     final created = await showDialog<bool>(
                       context: context,
-                      builder: (_) => _CreateUserDialog(isOwner: isOwner),
+                      builder: (_) => _CreateUserDialog(isOwner: widget.isOwner),
                     );
-                    if (created == true) ref.invalidate(usersProvider);
+                    if (created == true) {
+                      ref.invalidate(usersProvider);
+                      ref.invalidate(adminOverviewProvider);
+                    }
                   },
                 ),
                 if (users.isEmpty)
@@ -81,9 +335,13 @@ class _UsersTab extends ConsumerWidget {
                   _EntityCard(
                     icon: Icons.person_outline_rounded,
                     title: user.displayName,
-                    subtitle: '${user.login}  •  ${_roleLabel(user.role)}',
+                    subtitle:
+                        '${user.login}  •  ${_roleLabel(user.role)}  •  '
+                        '${user.isOnline ? 'آنلاین' : 'آفلاین'}',
                     status: user.status,
-                    onToggle: user.id == currentUserId
+                    activeActionLabel: 'حذف دسترسی کاربر',
+                    inactiveActionLabel: 'فعال‌سازی کاربر',
+                    onToggle: user.id == widget.currentUserId
                         ? null
                         : () => _toggleUser(context, ref, user),
                   ),
@@ -578,6 +836,8 @@ class _EntityCard extends StatelessWidget {
     required this.status,
     required this.onToggle,
     this.onTap,
+    this.activeActionLabel = 'غیرفعال‌کردن',
+    this.inactiveActionLabel = 'فعال‌کردن',
   });
 
   final IconData icon;
@@ -586,6 +846,8 @@ class _EntityCard extends StatelessWidget {
   final String status;
   final VoidCallback? onToggle;
   final VoidCallback? onTap;
+  final String activeActionLabel;
+  final String inactiveActionLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -606,7 +868,7 @@ class _EntityCard extends StatelessWidget {
                 color: TacticalColors.secondaryText,
               )
             : IconButton(
-                tooltip: active ? 'غیرفعال‌کردن' : 'فعال‌کردن',
+                tooltip: active ? activeActionLabel : inactiveActionLabel,
                 onPressed: onToggle,
                 icon: Icon(
                   active ? Icons.toggle_on_rounded : Icons.toggle_off_rounded,
@@ -705,12 +967,41 @@ Future<void> _toggleUser(
   WidgetRef ref,
   UserRow user,
 ) async {
+  final deactivate = user.status == 'active';
+  if (deactivate) {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('حذف دسترسی کاربر؟'),
+        content: const Text(
+          'حساب غیرفعال می‌شود و نشست‌های ورودش باطل خواهند شد. '
+          'سوابق و گزارش ممیزی برای حفظ یکپارچگی داده‌ها باقی می‌مانند؛ '
+          'مالک سازمان را نمی‌توان از این مسیر حذف کرد.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('انصراف'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('غیرفعال‌سازی'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+  }
   try {
-    await ref.read(adminRepositoryProvider).updateUser(user.id, {
-      'status': user.status == 'active' ? 'disabled' : 'active',
-    });
+    final repository = ref.read(adminRepositoryProvider);
+    if (deactivate) {
+      await repository.deactivateUser(user.id);
+    } else {
+      await repository.updateUser(user.id, {'status': 'active'});
+    }
     if (!context.mounted) return;
     ref.invalidate(usersProvider);
+    ref.invalidate(adminOverviewProvider);
   } catch (error) {
     if (context.mounted) _showError(context, error);
   }

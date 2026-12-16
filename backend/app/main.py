@@ -14,7 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, create_engine, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -26,6 +26,7 @@ from .locations import register_location_routes
 from .models import (
     AuditLog,
     Base,
+    CallSession,
     Channel,
     ChannelMembership,
     Device,
@@ -38,6 +39,7 @@ from .models import (
     Zone,
 )
 from .schemas import (
+    AdminOverviewRead,
     AuditRead,
     ChannelCreate,
     ChannelPatch,
@@ -86,6 +88,19 @@ def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Netw
 
 
 def _rate_limit_key(request: Request) -> str:
+    authorization = request.headers.get("authorization", "")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        try:
+            claims = decode_access_token(
+                token,
+                secret=request.app.state.jwt_secret,
+                issuer=request.app.state.jwt_issuer,
+            )
+            if claims.get("type") == "access" and claims.get("sub") and claims.get("tid"):
+                return f"user:{claims['tid']}:{claims['sub']}"
+        except (jwt.InvalidTokenError, AttributeError, KeyError):
+            pass
     remote = request.client.host if request.client else "unknown"
     try:
         remote_ip = ipaddress.ip_address(remote)
@@ -492,6 +507,47 @@ def create_app(
             raise HTTPException(status_code=409, detail="کد سازمان قبلاً استفاده شده است")
         return org
 
+    @app.post("/api/v1/presence/heartbeat")
+    def presence_heartbeat(user: User = Depends(current_user), db: Session = Depends(get_db)):
+        now = datetime.now(timezone.utc)
+        user.last_seen_at = now
+        db.commit()
+        return {"last_seen_at": now.isoformat(), "online_window_seconds": 90}
+
+    @app.get("/api/v1/admin/overview", response_model=AdminOverviewRead)
+    def admin_overview(user: User = Depends(require_admin), db: Session = Depends(get_db)):
+        tenant_id = user.tenant_id
+        now = datetime.now(timezone.utc)
+        online_since = now - timedelta(seconds=90)
+
+        def count(model, *conditions) -> int:
+            return int(
+                db.scalar(
+                    select(func.count())
+                    .select_from(model)
+                    .where(model.tenant_id == tenant_id, *conditions)
+                )
+                or 0
+            )
+
+        return {
+            "tenant_id": tenant_id,
+            "generated_at": now,
+            "users_total": count(User),
+            "users_active": count(User, User.status == "active"),
+            "users_disabled": count(User, User.status == "disabled"),
+            "users_online": count(User, User.status == "active", User.last_seen_at >= online_since),
+            "teams_active": count(Team, Team.status == "active"),
+            "zones_active": count(Zone, Zone.status == "active"),
+            "channels_active": count(Channel, Channel.status == "active"),
+            "devices_total": count(Device),
+            "devices_simulated": count(Device, Device.is_simulated.is_(True)),
+            "active_calls": count(CallSession, CallSession.status.in_(("ringing", "active"))),
+            "last_activity_at": db.scalar(
+                select(func.max(AuditLog.created_at)).where(AuditLog.tenant_id == tenant_id)
+            ),
+        }
+
     @app.get("/api/v1/users", response_model=list[UserRead])
     def list_users(user: User = Depends(require_admin), db: Session = Depends(get_db)):
         return list(
@@ -580,10 +636,58 @@ def create_app(
                 if not value:
                     raise HTTPException(status_code=422, detail="نام نمایشی نمی‌تواند خالی باشد")
             setattr(target, field, value)
+        if values.get("status") == "disabled":
+            db.execute(
+                update(RefreshSession)
+                .where(
+                    RefreshSession.tenant_id == user.tenant_id,
+                    RefreshSession.user_id == target.id,
+                    RefreshSession.revoked_at.is_(None),
+                )
+                .values(revoked_at=datetime.now(timezone.utc))
+            )
         audit(db, user, "user.update", "user", target.id, {"fields": sorted(values)})
         db.commit()
         db.refresh(target)
         return target
+
+    @app.delete("/api/v1/users/{target_user_id}", status_code=204)
+    def deactivate_user(
+        target_user_id: int,
+        user: User = Depends(require_admin),
+        db: Session = Depends(get_db),
+    ):
+        target = db.scalar(
+            select(User).where(User.id == target_user_id, User.tenant_id == user.tenant_id)
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail="کاربر در این سازمان یافت نشد")
+        if target.id == user.id or target.role == Role.OWNER.value:
+            raise HTTPException(status_code=403, detail="حذف مالک یا حساب خودتان مجاز نیست")
+        if user.role != Role.OWNER.value and target.role == Role.ADMIN.value:
+            raise HTTPException(status_code=403, detail="فقط مالک سازمان می‌تواند مدیر را حذف کند")
+        changed = target.status != "disabled"
+        target.status = "disabled"
+        db.execute(
+            update(RefreshSession)
+            .where(
+                RefreshSession.tenant_id == user.tenant_id,
+                RefreshSession.user_id == target.id,
+                RefreshSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=datetime.now(timezone.utc))
+        )
+        if changed:
+            audit(
+                db,
+                user,
+                "user.deactivate",
+                "user",
+                target.id,
+                {"mode": "soft_delete"},
+            )
+        db.commit()
+        return Response(status_code=204)
 
     @app.post("/api/v1/teams", response_model=TeamRead, status_code=201)
     def create_team(

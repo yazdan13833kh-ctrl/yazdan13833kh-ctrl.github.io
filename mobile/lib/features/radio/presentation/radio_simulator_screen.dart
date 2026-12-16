@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tactical_theme.dart';
@@ -6,6 +10,7 @@ import '../../admin/presentation/admin_management_screen.dart';
 import '../../admin/presentation/team_lead_teams_screen.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../auth/data/presence_repository.dart';
 import '../../chat/presentation/chat_screen.dart';
 import '../../call/presentation/call_management_screen.dart';
 import '../../location/presentation/team_location_screen.dart';
@@ -20,7 +25,8 @@ class RadioSimulatorScreen extends ConsumerStatefulWidget {
       _RadioSimulatorScreenState();
 }
 
-class _RadioSimulatorScreenState extends ConsumerState<RadioSimulatorScreen> {
+class _RadioSimulatorScreenState extends ConsumerState<RadioSimulatorScreen>
+    with WidgetsBindingObserver {
   static const _channels = [
     ('عملیاتی', 'CH-01'),
     ('پشتیبانی', 'CH-02'),
@@ -29,6 +35,50 @@ class _RadioSimulatorScreenState extends ConsumerState<RadioSimulatorScreen> {
 
   int _channelIndex = 0;
   bool _transmitting = false;
+  Timer? _presenceTimer;
+  bool _appResumed = true;
+  bool _heartbeatInFlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.user != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_sendHeartbeat());
+      });
+      _presenceTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        unawaited(_sendHeartbeat());
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (_appResumed) unawaited(_sendHeartbeat());
+  }
+
+  Future<void> _sendHeartbeat() async {
+    if (!_appResumed || widget.user == null || _heartbeatInFlight || !mounted) {
+      return;
+    }
+    _heartbeatInFlight = true;
+    try {
+      await ref.read(presenceRepositoryProvider).heartbeat();
+    } catch (_) {
+      // Presence is advisory; temporary network failure must not block field use.
+    } finally {
+      _heartbeatInFlight = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _presenceTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
   void _changeChannel(int offset) {
     setState(() {

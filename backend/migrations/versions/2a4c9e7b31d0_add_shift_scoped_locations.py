@@ -57,14 +57,20 @@ def upgrade() -> None:
         sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("latitude >= -90 AND latitude <= 90", name="ck_location_latitude_range"),
-        sa.CheckConstraint("longitude >= -180 AND longitude <= 180", name="ck_location_longitude_range"),
-        sa.CheckConstraint("accuracy_m > 0 AND accuracy_m <= 10000", name="ck_location_accuracy_range"),
+        sa.CheckConstraint(
+            "longitude >= -180 AND longitude <= 180", name="ck_location_longitude_range"
+        ),
+        sa.CheckConstraint(
+            "accuracy_m > 0 AND accuracy_m <= 10000", name="ck_location_accuracy_range"
+        ),
         sa.ForeignKeyConstraint(["shift_id"], ["location_shifts.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["team_id"], ["teams.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["tenant_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("tenant_id", "user_id", "client_point_id", name="uq_location_point_idempotency"),
+        sa.UniqueConstraint(
+            "tenant_id", "user_id", "client_point_id", name="uq_location_point_idempotency"
+        ),
     )
     for column in ("tenant_id", "team_id", "user_id", "shift_id", "expires_at"):
         op.create_index(f"ix_location_points_{column}", "location_points", [column], unique=False)

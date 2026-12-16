@@ -3,6 +3,54 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/data/auth_repository.dart';
 
+class AdminOverviewRow {
+  const AdminOverviewRow({
+    required this.usersTotal,
+    required this.usersActive,
+    required this.usersDisabled,
+    required this.usersOnline,
+    required this.teamsActive,
+    required this.zonesActive,
+    required this.channelsActive,
+    required this.devicesTotal,
+    required this.devicesSimulated,
+    required this.activeCalls,
+    required this.generatedAt,
+    this.lastActivityAt,
+  });
+
+  final int usersTotal;
+  final int usersActive;
+  final int usersDisabled;
+  final int usersOnline;
+  final int teamsActive;
+  final int zonesActive;
+  final int channelsActive;
+  final int devicesTotal;
+  final int devicesSimulated;
+  final int activeCalls;
+  final DateTime generatedAt;
+  final DateTime? lastActivityAt;
+
+  factory AdminOverviewRow.fromJson(Map<String, dynamic> json) =>
+      AdminOverviewRow(
+        usersTotal: json['users_total'] as int,
+        usersActive: json['users_active'] as int,
+        usersDisabled: json['users_disabled'] as int,
+        usersOnline: json['users_online'] as int,
+        teamsActive: json['teams_active'] as int,
+        zonesActive: json['zones_active'] as int,
+        channelsActive: json['channels_active'] as int,
+        devicesTotal: json['devices_total'] as int,
+        devicesSimulated: json['devices_simulated'] as int,
+        activeCalls: json['active_calls'] as int,
+        generatedAt: DateTime.parse(json['generated_at'] as String),
+        lastActivityAt: json['last_activity_at'] == null
+            ? null
+            : DateTime.parse(json['last_activity_at'] as String),
+      );
+}
+
 class UserRow {
   const UserRow({
     required this.id,
@@ -10,6 +58,7 @@ class UserRow {
     required this.displayName,
     required this.role,
     required this.status,
+    this.lastSeenAt,
   });
 
   final int id;
@@ -17,6 +66,15 @@ class UserRow {
   final String displayName;
   final String role;
   final String status;
+  final DateTime? lastSeenAt;
+
+  bool get isOnline {
+    final lastSeen = lastSeenAt;
+    return status == 'active' &&
+        lastSeen != null &&
+        DateTime.now().toUtc().difference(lastSeen.toUtc()) <=
+            const Duration(seconds: 90);
+  }
 
   factory UserRow.fromJson(Map<String, dynamic> json) => UserRow(
     id: json['id'] as int,
@@ -24,6 +82,9 @@ class UserRow {
     displayName: json['display_name'] as String,
     role: json['role'] as String,
     status: json['status'] as String,
+    lastSeenAt: json['last_seen_at'] == null
+        ? null
+        : DateTime.parse(json['last_seen_at'] as String),
   );
 }
 
@@ -123,7 +184,9 @@ class ChannelRow {
 }
 
 abstract interface class AdminRepository {
+  Future<AdminOverviewRow> getOverview();
   Future<List<UserRow>> listUsers();
+  Future<void> deactivateUser(int id);
   Future<UserRow> createUser({
     required String login,
     required String displayName,
@@ -169,7 +232,19 @@ class DioAdminRepository implements AdminRepository {
   }
 
   @override
+  @override
+  Future<AdminOverviewRow> getOverview() async {
+    final response = await _dio.get<Map<String, dynamic>>('admin/overview');
+    return AdminOverviewRow.fromJson(response.data!);
+  }
+
+  @override
   Future<List<UserRow>> listUsers() => _list('users', UserRow.fromJson);
+
+  @override
+  Future<void> deactivateUser(int id) async {
+    await _dio.delete<void>('users/$id');
+  }
 
   @override
   Future<UserRow> createUser({
@@ -307,6 +382,10 @@ class DioAdminRepository implements AdminRepository {
 
 final adminRepositoryProvider = Provider<AdminRepository>((ref) {
   return DioAdminRepository(ref.watch(authenticatedDioProvider).dio);
+});
+
+final adminOverviewProvider = FutureProvider<AdminOverviewRow>((ref) {
+  return ref.watch(adminRepositoryProvider).getOverview();
 });
 
 final usersProvider = FutureProvider<List<UserRow>>((ref) {

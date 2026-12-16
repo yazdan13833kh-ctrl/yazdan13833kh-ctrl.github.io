@@ -8,6 +8,27 @@ import 'package:team_rasad/features/admin/presentation/team_lead_teams_screen.da
 
 class FakeAdminRepository implements AdminRepository {
   final members = <TeamMemberRow>[];
+  final deactivatedUsers = <int>[];
+
+  @override
+  Future<AdminOverviewRow> getOverview() async => AdminOverviewRow(
+    usersTotal: 1,
+    usersActive: 1,
+    usersDisabled: 0,
+    usersOnline: 1,
+    teamsActive: 1,
+    zonesActive: 1,
+    channelsActive: 1,
+    devicesTotal: 1,
+    devicesSimulated: 1,
+    activeCalls: 0,
+    generatedAt: DateTime.utc(2026, 12, 17),
+  );
+
+  @override
+  Future<void> deactivateUser(int id) async {
+    deactivatedUsers.add(id);
+  }
   final candidates = <UserCandidateRow>[
     const UserCandidateRow(
       id: 9,
@@ -22,6 +43,13 @@ class FakeAdminRepository implements AdminRepository {
       login: 'owner',
       displayName: 'مالک آزمایشی',
       role: 'owner',
+      status: 'active',
+    ),
+    UserRow(
+      id: 2,
+      login: 'operator',
+      displayName: 'اپراتور آزمایشی',
+      role: 'operator',
       status: 'active',
     ),
   ];
@@ -167,6 +195,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('نمای کلی سازمان'), findsOneWidget);
+    expect(find.text('کاربران آنلاین'), findsOneWidget);
+    await tester.tap(find.text('کاربران'));
+    await tester.pumpAndSettle();
     expect(find.text('مالک آزمایشی'), findsOneWidget);
     await tester.tap(find.text('تیم‌ها'));
     await tester.pumpAndSettle();
@@ -190,6 +222,30 @@ void main() {
     await tester.tap(find.text('کانال‌ها'));
     await tester.pumpAndSettle();
     expect(find.text('عملیاتی'), findsOneWidget);
+  });
+
+  testWidgets('admin can soft-remove a user after an explicit confirmation', (
+    tester,
+  ) async {
+    final fakeRepository = FakeAdminRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [adminRepositoryProvider.overrideWithValue(fakeRepository)],
+        child: const MaterialApp(
+          home: AdminManagementScreen(userId: 1, role: 'owner'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('کاربران'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('حذف دسترسی کاربر'));
+    await tester.pumpAndSettle();
+    expect(find.text('حذف دسترسی کاربر؟'), findsOneWidget);
+    expect(find.textContaining('سوابق و گزارش ممیزی'), findsOneWidget);
+    await tester.tap(find.text('غیرفعال‌سازی'));
+    await tester.pumpAndSettle();
+    expect(fakeRepository.deactivatedUsers, [2]);
   });
 
   testWidgets('team lead enters only assigned team membership management', (

@@ -55,7 +55,9 @@ def upgrade() -> None:
         sa.Column("invited_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("joined_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("left_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint("state IN ('invited', 'joined', 'left')", name="ck_call_participant_state"),
+        sa.CheckConstraint(
+            "state IN ('invited', 'joined', 'left')", name="ck_call_participant_state"
+        ),
         sa.ForeignKeyConstraint(["call_session_id"], ["call_sessions.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["tenant_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
@@ -63,7 +65,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("call_session_id", "user_id", name="uq_call_participant_user"),
     )
     for column in ("tenant_id", "call_session_id", "user_id"):
-        op.create_index(f"ix_call_participants_{column}", "call_participants", [column], unique=False)
+        op.create_index(
+            f"ix_call_participants_{column}", "call_participants", [column], unique=False
+        )
 
 
 def downgrade() -> None:
