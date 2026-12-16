@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from collections.abc import Generator
@@ -8,8 +9,12 @@ from uuid import uuid4
 
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import Engine, create_engine, select
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -70,6 +75,31 @@ from .security import (
 bearer = HTTPBearer(auto_error=False)
 
 
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    values = os.getenv("RATE_LIMIT_TRUSTED_PROXIES", "")
+    networks = []
+    for value in values.split(","):
+        value = value.strip()
+        if value:
+            networks.append(ipaddress.ip_network(value, strict=False))
+    return networks
+
+
+def _rate_limit_key(request: Request) -> str:
+    remote = request.client.host if request.client else "unknown"
+    try:
+        remote_ip = ipaddress.ip_address(remote)
+    except ValueError:
+        return remote
+    if any(remote_ip in network for network in _trusted_proxy_networks()):
+        forwarded = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+    return str(remote_ip)
+
+
 def _engine(url: str) -> Engine:
     kwargs = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
     if url in ("sqlite://", "sqlite:///:memory:"):
@@ -106,12 +136,48 @@ def create_app(
     token_minutes = access_token_minutes or int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
     refresh_days = refresh_token_days or int(os.getenv("REFRESH_TOKEN_DAYS", "30"))
     db_url = database_url or os.getenv("DATABASE_URL", "sqlite:///./team_rasad.db")
+    app_environment = os.getenv("APP_ENV", "development").strip().lower()
+    rate_limit_storage = os.getenv("RATE_LIMIT_STORAGE_URI", "memory://").strip()
+    default_rate_limit = os.getenv("RATE_LIMIT_DEFAULT", "120/minute").strip()
+    login_rate_limit = os.getenv("LOGIN_RATE_LIMIT", "10/minute").strip()
+    cors_origins = [
+        origin.strip()
+        for origin in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+    if "*" in cors_origins:
+        raise RuntimeError("CORS_ALLOW_ORIGINS must be an explicit origin allowlist")
+    if app_environment == "production":
+        if not db_url.startswith(("postgresql://", "postgresql+psycopg://")):
+            raise RuntimeError("Production must use PostgreSQL; SQLite is development-only")
+        if rate_limit_storage.startswith("memory://"):
+            raise RuntimeError("Production rate limiting requires shared Redis storage")
+    _trusted_proxy_networks()  # Fail fast on invalid CIDR configuration.
     engine = _engine(db_url)
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     if create_schema:
         Base.metadata.create_all(engine)
 
     app = FastAPI(title="Team Rasad API", version="0.1.0")
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+            max_age=600,
+        )
+    limiter = Limiter(
+        key_func=_rate_limit_key,
+        application_limits=[default_rate_limit] if default_rate_limit else [],
+        storage_uri=rate_limit_storage,
+        headers_enabled=True,
+    )
+    app.state.limiter = limiter
+    app.state.rate_limit_storage_uri = rate_limit_storage
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_middleware(SlowAPIMiddleware)
     app.state.engine = engine
     app.state.session_factory = factory
     app.state.jwt_secret = secret
@@ -230,8 +296,19 @@ def create_app(
     app.state.audit = audit
 
     @app.get("/health")
+    @limiter.exempt
     def health():
         return {"status": "ok"}
+
+    @app.get("/health/ready")
+    @limiter.exempt
+    def readiness(request: Request):
+        try:
+            with request.app.state.engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="سرویس پایگاه داده آماده نیست") from exc
+        return {"status": "ready"}
 
     def issue_tokens(
         user: User, request: Request, db: Session, family_id: str | None = None
@@ -261,7 +338,13 @@ def create_app(
         )
 
     @app.post("/api/v1/auth/login", response_model=TokenResponse)
-    def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    @limiter.limit(login_rate_limit)
+    def login(
+        payload: LoginRequest,
+        request: Request,
+        response: Response,
+        db: Session = Depends(get_db),
+    ):
         org = db.scalar(
             select(Organization).where(
                 Organization.code == payload.organization_code, Organization.status == "active"
