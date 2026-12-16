@@ -40,6 +40,100 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
+  container-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build non-root production API image
+        run: docker build --file deploy/compose/Dockerfile --tag team-rasad-api:ci .
+      - name: Build isolated backup utility image
+        run: docker build --file deploy/compose/Dockerfile.backup --tag team-rasad-backup:ci .
+      - name: Validate Compose configuration without production secrets
+        working-directory: deploy/compose
+        run: |
+          printf '%s\n' \
+            'PUBLIC_DOMAIN=ci.example.test' \
+            'JWT_SECRET=ci-only-secret-with-64-hex-characters-0000000000000000' \
+            'POSTGRES_SUPERUSER_PASSWORD=ci-root-password' \
+            'APP_DB_PASSWORD=ci-app-password' \
+            'REDIS_PASSWORD=ci-redis-password' \
+            "BACKUP_UID=$(id -u)" \
+            "BACKUP_GID=$(id -g)" \
+            'RATE_LIMIT_STORAGE_URI=redis://:ci-redis-password@redis:6379/0' \
+            'CORS_ALLOW_ORIGINS=https://ci.example.test' > .env
+          touch backup-passphrase.key
+          mkdir -p backups
+          docker compose config --quiet
+      - name: Smoke-test isolated Compose PostgreSQL, Redis, migrations and admin flows
+        working-directory: deploy/compose
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker compose down --volumes --remove-orphans || true
+            rm -f .env backup-passphrase.key
+            rm -rf backups
+          }
+          trap cleanup EXIT
+          docker compose up -d --build --wait --wait-timeout 120 api
+          docker compose run --rm --no-deps \
+            -e BOOTSTRAP_ORG_CODE=ci-org \
+            -e BOOTSTRAP_ORG_NAME='CI Organization' \
+            -e BOOTSTRAP_OWNER_LOGIN=ci-owner \
+            -e BOOTSTRAP_OWNER_NAME='CI Owner' \
+            -e BOOTSTRAP_OWNER_PASSWORD=ci-only-owner-password-123 \
+            api python -m app.bootstrap
+          docker compose exec -T api python - <<'PY'
+          import json
+          from urllib.request import Request, urlopen
+          base = "http://127.0.0.1:8000/api/v1"
+          def post(path, payload, token=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              request = Request(base + path, json.dumps(payload).encode(), headers, method="POST")
+              with urlopen(request, timeout=5) as response:
+                  return response.status, json.load(response)
+          status, login = post("/auth/login", {
+              "organization_code": "ci-org",
+              "login": "ci-owner",
+              "password": "ci-only-owner-password-123",
+          })
+          assert status == 200
+          token = login["access_token"]
+          assert post("/presence/heartbeat", {}, token)[0] == 200
+          summary = Request(base + "/admin/overview", headers={"Authorization": f"Bearer {token}"})
+          with urlopen(summary, timeout=5) as response:
+              overview = json.load(response)
+          assert overview["users_online"] == 1 and overview["users_total"] == 1
+          status, user = post("/users", {
+              "login": "ci-operator",
+              "display_name": "CI Operator",
+              "password": "ci-only-operator-password-123",
+              "role": "operator",
+          }, token)
+          assert status == 201
+          request = Request(base + f"/users/{user['id']}", headers={"Authorization": f"Bearer {token}"}, method="DELETE")
+          with urlopen(request, timeout=5) as response:
+              assert response.status == 204
+          print("Compose PostgreSQL/Redis, schema, API, presence, dashboard and user lifecycle passed.")
+          PY
+          printf '%s\n' 'ci-only-backup-passphrase' > backup-passphrase.key
+          chmod 600 backup-passphrase.key
+          docker compose --profile ops run --rm --build backup /app/scripts/backup_postgres.sh
+          archive=$(find backups -maxdepth 1 -name '*.dump.gpg' -print -quit)
+          test -n "$archive"
+          checksum=$(sha256sum "$archive" | cut -d ' ' -f1)
+          printf '%s  %s\n' "$checksum" "$(basename "$archive")" > "$archive.sha256"
+          chmod 600 "$archive" "$archive.sha256"
+          ./restore-to-test-db.sh --confirm "$(basename "$archive")" restore_ci_drill
+          restored_count=$(docker compose --profile ops run --rm --no-deps \
+            -e TARGET_DB=restore_ci_drill backup sh -ec \
+            'PGPASSWORD="$POSTGRES_PASSWORD" psql --host=db --username="$POSTGRES_USER" --dbname="$TARGET_DB" -Atc "SELECT count(*) FROM organizations"')
+          test "$restored_count" = "1"
+          docker compose --profile ops run --rm --no-deps \
+            -e TARGET_DB=restore_ci_drill backup sh -ec \
+            'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host=db --username="$POSTGRES_USER" "$TARGET_DB"'
+
   operations-integration:
     runs-on: ubuntu-latest
     services:

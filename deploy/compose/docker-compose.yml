@@ -1,0 +1,183 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: team_rasad
+      POSTGRES_USER: rasad_root
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?Run ./generate-env.sh first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run ./generate-env.sh first}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./initdb/10-create-app-role.sh:/docker-entrypoint-initdb.d/10-create-app-role.sh:ro
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run ./generate-env.sh first}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Run ./generate-env.sh first}"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    image: team-rasad-api:local
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql+psycopg://team_rasad:${APP_DB_PASSWORD:?Run ./generate-env.sh first}@db:5432/team_rasad
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
+    security_opt:
+      - no-new-privileges:true
+
+  api:
+    image: team-rasad-api:local
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?Run ./generate-env.sh first}
+      JWT_ISSUER: ${JWT_ISSUER:-team-rasad-api}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-15}
+      REFRESH_TOKEN_DAYS: ${REFRESH_TOKEN_DAYS:-30}
+      DATABASE_URL: postgresql+psycopg://team_rasad:${APP_DB_PASSWORD:?Run ./generate-env.sh first}@db:5432/team_rasad
+      RATE_LIMIT_DEFAULT: ${RATE_LIMIT_DEFAULT:-120/minute}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
+      RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD:?Run ./generate-env.sh first}@redis:6379/0
+      RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-172.29.0.2/32}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+      CHAT_MEDIA_DIR: /var/lib/team_rasad/media
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+    expose:
+      - "8000"
+    volumes:
+      - chat_media:/var/lib/team_rasad/media
+    networks:
+      edge:
+        ipv4_address: 172.29.0.3
+      data:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  backup:
+    profiles: ["ops"]
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.backup
+    image: team-rasad-backup:local
+    user: "${BACKUP_UID:?Run ./generate-env.sh first}:${BACKUP_GID:?Run ./generate-env.sh first}"
+    environment:
+      POSTGRES_USER: rasad_root
+      POSTGRES_DB: team_rasad
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?Run ./generate-env.sh first}
+      DATABASE_URL: postgresql+psycopg://team_rasad:${APP_DB_PASSWORD:?Run ./generate-env.sh first}@db:5432/team_rasad
+      BACKUP_DIR: /backups
+      BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
+    volumes:
+      - ./backups:/backups
+    secrets:
+      - backup_passphrase
+    networks:
+      - data
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    command: ["bash"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      edge:
+        ipv4_address: 172.29.0.2
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  backup_passphrase:
+    file: ./backup-passphrase.key
+
+volumes:
+  postgres_data:
+  redis_data:
+  chat_media:
+  caddy_data:
+  caddy_config:
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+  data:
+    internal: true

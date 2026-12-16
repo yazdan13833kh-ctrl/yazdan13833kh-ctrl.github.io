@@ -28,5 +28,8 @@ build/
 
 # Local logs and OS files
 *.log
+/deploy/compose/.env
+/deploy/compose/backup-passphrase.key
+/deploy/compose/backups/
 .DS_Store
 Thumbs.db

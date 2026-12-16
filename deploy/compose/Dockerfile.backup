@@ -1,0 +1,9 @@
+FROM postgres:16-alpine
+
+RUN apk add --no-cache bash gnupg python3
+WORKDIR /app
+COPY backend/scripts/backup_postgres.sh /app/scripts/backup_postgres.sh
+COPY backend/scripts/restore_postgres.sh /app/scripts/restore_postgres.sh
+RUN chmod 755 /app/scripts/backup_postgres.sh /app/scripts/restore_postgres.sh
+
+CMD ["bash"]
