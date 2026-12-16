@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from .chat import register_chat_routes
+from .locations import register_location_routes
 from .models import (
     AuditLog,
     Base,
@@ -1117,6 +1118,7 @@ def create_app(
         ]
 
     register_chat_routes(app, get_db, current_user, audit)
+    register_location_routes(app, get_db, current_user, audit)
     return app
 
 

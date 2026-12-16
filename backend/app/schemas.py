@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -181,6 +182,40 @@ class DeviceRead(BaseModel):
     model_name: str
     status: str
     is_simulated: bool
+
+
+class LocationShiftCreate(BaseModel):
+    team_id: int = Field(gt=0)
+    consent: bool
+
+
+class LocationShiftRead(BaseModel):
+    id: int
+    team_id: int
+    started_at: datetime
+    ended_at: datetime | None
+    consented_at: datetime
+
+
+class LocationPointCreate(BaseModel):
+    client_point_id: UUID
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    accuracy_m: float = Field(gt=0, le=10000, allow_inf_nan=False)
+    captured_at: datetime
+
+
+class LocationPointRead(BaseModel):
+    id: int
+    team_id: int
+    user_id: int
+    display_name: str
+    latitude: float
+    longitude: float
+    accuracy_m: float
+    captured_at: datetime
+    received_at: datetime
+    expires_at: datetime
 
 
 class ConversationCreate(BaseModel):

@@ -53,6 +53,8 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>فقط در شیفت فعال و با شروع آگاهانهٔ شما، موقعیت برای اعضای تیم و سرپرست آن فرستاده می‌شود.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>برای ضبط پیام صوتی فقط پس از فشردن دکمه و با تأیید شما از میکروفن استفاده می‌شود.</string>
 	<key>UISupportedInterfaceOrientations</key>
